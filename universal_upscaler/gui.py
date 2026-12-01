@@ -236,7 +236,8 @@ class MainWindow(QMainWindow):
         self.resolution.setCurrentIndex(5)
         f1.addRow("Modelo:", self.model)
         f1.addRow("", self.model_desc)
-        f1.addRow("Denoise:", dn)
+        self.denoise_row_label = QLabel("Denoise:")
+        f1.addRow(self.denoise_row_label, dn)
         f1.addRow("Resolução final:", self.resolution)
         cfg.addWidget(g1, 3)
 
@@ -421,11 +422,17 @@ class MainWindow(QMainWindow):
                     return
                 self.custom_path = path
             self.model_desc.setText(f"Arquivo: {self.custom_path}")
-            self.denoise.setEnabled(False)
+            self._show_denoise(False)
             return
         spec = models.MODELS[mid]
         self.model_desc.setText(spec.description)
-        self.denoise.setEnabled(spec.denoise_partner is not None)
+        self._show_denoise(spec.denoise_partner is not None)
+
+    def _show_denoise(self, visible: bool) -> None:
+        # O controle de denoise só existe para o modelo "Filme • Rápido"
+        for wdg in (self.denoise, self.denoise_lbl, self.denoise_row_label):
+            wdg.setVisible(visible)
+        self.denoise.setEnabled(visible)
 
     def gather(self) -> Settings:
         _, height, scale = RESOLUTION_CHOICES[self.resolution.currentIndex()]
@@ -549,6 +556,12 @@ def _dark_palette(app: QApplication) -> None:
     pal.setColor(QPalette.ColorRole.HighlightedText, QColor(0, 0, 0))
     pal.setColor(QPalette.ColorRole.ToolTipBase, base)
     pal.setColor(QPalette.ColorRole.ToolTipText, text)
+    # Controles desativados precisam parecer desativados no tema escuro
+    dim, dis = QColor(110, 110, 110), QPalette.ColorGroup.Disabled
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text, QPalette.ColorRole.ButtonText):
+        pal.setColor(dis, role, dim)
+    pal.setColor(dis, QPalette.ColorRole.Highlight, QColor(70, 70, 70))
+    pal.setColor(dis, QPalette.ColorRole.Button, QColor(38, 40, 43))
     app.setPalette(pal)
 
 

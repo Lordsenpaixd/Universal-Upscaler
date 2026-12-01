@@ -2,7 +2,7 @@
   <!--
     Interface WinUI 3 do Universal Upscaler (Windows 11 26H2 + RTX 4060).
     Front-end nativo; o processamento roda no motor Python (.venv) via protocolo JSON-lines
-    (python -m universal_upscaler --json ...).
+    (python -m universal_upscaler, modo json).
     Compilar:  dotnet publish -c Release -r win-x64 -o ..\..\app
   -->
   <PropertyGroup>

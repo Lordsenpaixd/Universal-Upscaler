@@ -39,5 +39,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $tag = "${{ github.ref_name }}"
+          $title = "Universal Upscaler $env:VERSION"
           $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in ".zip", ".exe" } | ForEach-Object { $_.FullName }
-          gh release create "${{ github.ref_name }}" @files --title "Universal Upscaler $env:VERSION" --notes-file installer/RELEASE_NOTES.md --verify-tag
+          # O release pode já existir (criado pelo site do GitHub junto com a tag):
+          # nesse caso só anexa os arquivos e atualiza título/notas.
+          gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $tag --title $title --notes-file installer/RELEASE_NOTES.md
+          } else {
+            gh release create $tag @files --title $title --notes-file installer/RELEASE_NOTES.md --verify-tag
+          }
+          exit $LASTEXITCODE

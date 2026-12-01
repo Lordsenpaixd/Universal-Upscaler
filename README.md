@@ -58,9 +58,11 @@ Também aceita qualquer `.pth`/`.safetensors` suportado pelo [spandrel](https://
 
 ### GPU — RTX 4060
 - **FP16 nos Tensor Cores** + memória `channels_last`.
-- **TensorRT** (quando instalado): engines FP16 "strongly typed" com forma fixa, construídas uma vez
-  por modelo/resolução e guardadas em cache (`%LOCALAPPDATA%\UniversalUpscaler\tensorrt`).
-  Compatível com TensorRT 10 e 11.
+- **TensorRT** (quando instalado): engine FP16 "strongly typed" de **forma dinâmica** — construída
+  **uma única vez por modelo** (5-15 min nos modelos de alta qualidade, 1-3 min nos compactos) e
+  reaproveitada para qualquer resolução, em cache em `%LOCALAPPDATA%\UniversalUpscaler\tensorrt`.
+  O andamento aparece no log e dá para cancelar. `--trt-static` gera uma engine por resolução
+  (ligeiramente mais rápida, mas reconstrói a cada tamanho novo). Compatível com TensorRT 10 e 11.
 - **Formas sempre fixas** (quadro inteiro ou blocos de tamanho constante) → autotuning do
   cuDNN/TensorRT feito uma vez só.
 - **Gestão de 8 GB de VRAM**: perfis por arquitetura (Compact roda o quadro 1080p inteiro; RRDB usa

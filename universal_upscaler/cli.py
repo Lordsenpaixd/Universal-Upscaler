@@ -69,6 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--tile-batch", type=int, default=None)
     g.add_argument("--compile", action="store_true", help="torch.compile (requer triton-windows)")
     g.add_argument("--fp32", action="store_true", help="desativa FP16 (mais lento)")
+    g.add_argument(
+        "--trt-static", action="store_true",
+        help="engine TensorRT por resolução (um pouco mais rápida; reconstrói a cada tamanho novo)",
+    )
 
     g = p.add_argument_group("CPU e RAM (padrões calibrados p/ Ryzen 5 5500)")
     g.add_argument("--priority", choices=["normal", "above", "high"], default="above", help="prioridade do processo")
@@ -206,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             tile_pad=args.tile_pad,
             tile_batch=args.tile_batch,
             compile=args.compile,
+            trt_dynamic=not args.trt_static,
             half=not args.fp32,
         ),
         encoder=args.encoder,

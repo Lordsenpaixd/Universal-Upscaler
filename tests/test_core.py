@@ -174,3 +174,48 @@ def test_real_models_load_and_tile(mid):
     # RRDB/Compact têm campo receptivo maior que o contexto do bloco: em imagem tão pequena
     # (muitas junções) sobra uma diferença pequena e localizada.
     assert float((a - b).abs().mean()) < 0.06
+
+
+# ------------------------------------------------------------------ TensorRT (simulado)
+def test_trt_dynamic_engine_reused_across_resolutions(monkeypatch):
+    from universal_upscaler import trt_backend
+
+    built = []
+
+    class FakeRunner:
+        def __init__(self, net, dtype, rng, key, say, cancel):
+            built.append(rng)
+            self.net, self.range = net, rng
+
+        def accepts(self, shape):
+            return self.range.contains(shape)
+
+        def __call__(self, x):
+            assert self.accepts(tuple(x.shape))
+            return self.net(x)
+
+    monkeypatch.setattr(trt_backend, "TrtRunner", FakeRunner)
+    up = Upscaler(make_model(Pointwise(4), 4, arch="Compact"), cpu_opts())
+    up.backend = "tensorrt"
+    for h, w in [(1080, 1920), (720, 1280), (480, 854), (1080, 1440)]:
+        assert up(torch.rand(1, 3, h, w)).shape == (1, 3, h * 4, w * 4)
+    assert len(built) == 1 and built[0].dynamic  # uma única engine para todas as resoluções
+    assert built[0].opt == (1, 3, 1080, 1920) and built[0].max[2] >= 1920
+    # 4K excede o quadro inteiro -> blocos, que ainda cabem na mesma engine
+    up(torch.rand(1, 3, 2160, 3840))
+    assert len(built) == 1
+    # forma gigante fora da faixa -> engine fixa só para ela
+    up.opts.tile = 0
+    up._plans.clear()
+    up(torch.rand(1, 3, 64, 4096))
+    assert len(built) == 2 and not built[1].dynamic
+
+
+def test_shape_range():
+    from universal_upscaler.trt_backend import ShapeRange
+
+    r = ShapeRange((1, 3, 8, 8), (2, 3, 392, 512), (2, 3, 768, 768))
+    assert r.contains((2, 3, 392, 512)) and r.contains((1, 3, 8, 768))
+    assert not r.contains((3, 3, 64, 64)) and not r.contains((1, 3, 800, 64))
+    assert r.tag() == "dyn_b2_s768x768"
+    assert ShapeRange.fixed((1, 3, 64, 64)).tag() == "1x3x64x64"

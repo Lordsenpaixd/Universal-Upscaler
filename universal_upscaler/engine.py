@@ -42,7 +42,7 @@ class ArchProfile:
 
 # Valores medidos/estimados para 8 GB em FP16 (escalam com a VRAM disponível).
 ARCH_PROFILES: dict[str, ArchProfile] = {
-    "Compact": ArchProfile(full_frame_pixels=1920 * 1088, tile=768, tile_batch=2),
+    "Compact": ArchProfile(full_frame_pixels=1920 * 1088, tile=768, tile_batch=1),
     "ESRGAN": ArchProfile(full_frame_pixels=640 * 480, tile=512, tile_batch=2),
 }
 DEFAULT_PROFILE = ArchProfile(full_frame_pixels=512 * 512, tile=384, tile_batch=1)
@@ -56,6 +56,9 @@ class EngineOptions:
     tile_pad: int = 16
     tile_batch: int | None = None
     compile: bool = False  # torch.compile (requer triton-windows)
+    #: Engine TensorRT dinâmica: uma por modelo, serve para qualquer resolução.
+    #: False = uma engine por resolução (ligeiramente mais rápida, mas rebuild a cada tamanho novo).
+    trt_dynamic: bool = True
     device: str = "cuda"
     half: bool = True
 
@@ -121,6 +124,7 @@ class Upscaler:
 
         self.backend = self._resolve_backend(is_cuda)
         self._trt: dict[tuple[int, ...], trt_backend.TrtRunner] = {}
+        self._trt_dyn: trt_backend.TrtRunner | None = None
         #: Evento de cancelamento (definido pela sessão) — interrompe a construção de engines.
         self.cancel = None
         self._plans: dict[tuple[int, int], Plan] = {}
@@ -136,15 +140,35 @@ class Upscaler:
             self.say("TensorRT não está instalado; usando PyTorch (CUDA).")
         return "pytorch"
 
+    def trt_range(self, opt: tuple[int, int, int, int]) -> "trt_backend.ShapeRange":
+        """Faixa da engine dinâmica: cobre quadro inteiro e blocos do perfil desta arquitetura."""
+        prof = self.profile
+        pad = _ceil_to(max(0, self.opts.tile_pad), self.align)
+        tile = _ceil_to(self.opts.tile or prof.tile, self.align) + 2 * pad
+        # lado máximo de um quadro inteiro 16:9 dentro do limite de pixels do perfil
+        full_side = math.isqrt(prof.full_frame_pixels * 16 // 9) + 1
+        side = _ceil_to(max(tile, full_side, opt[2], opt[3]), 64)
+        batch = max(opt[0], self.opts.tile_batch or prof.tile_batch)
+        lo = max(self.align, self.model.minimum)
+        return trt_backend.ShapeRange((1, 3, lo, lo), tuple(opt), (batch, 3, side, side))
+
     def _run_net(self, x: torch.Tensor) -> torch.Tensor:
         if self.backend == "tensorrt":
             shape = tuple(x.shape)
             runner = self._trt.get(shape)
+            if runner is None and self._trt_dyn is not None and self._trt_dyn.accepts(shape):
+                runner = self._trt_dyn
             if runner is None:
                 try:
                     key = f"{self.model.arch}-{self.model.fingerprint}"
-                    runner = trt_backend.TrtRunner(self.net, self.dtype, shape, key, self.say, self.cancel)
-                    self._trt[shape] = runner
+                    if self.opts.trt_dynamic and self._trt_dyn is None:
+                        rng = self.trt_range(shape)
+                        runner = trt_backend.TrtRunner(self.net, self.dtype, rng, key, self.say, self.cancel)
+                        self._trt_dyn = runner
+                    else:  # fora da faixa dinâmica (ou modo estático): engine só para esta forma
+                        rng = trt_backend.ShapeRange.fixed(shape)
+                        runner = trt_backend.TrtRunner(self.net, self.dtype, rng, key, self.say, self.cancel)
+                        self._trt[shape] = runner
                 except (torch.cuda.OutOfMemoryError, Cancelled):
                     raise
                 except Exception as exc:  # noqa: BLE001

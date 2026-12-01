@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from dataclasses import dataclass
+
 import torch
 
 from . import paths
@@ -49,20 +51,53 @@ def _gpu_tag() -> str:
     return f"{name}-sm{props.major}{props.minor}"
 
 
-def engine_path(cache_key: str, shape: tuple[int, ...]) -> Path:
+Shape = tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class ShapeRange:
+    """Faixa de formas aceitas pela engine (min/opt/max do perfil de otimização)."""
+
+    min: Shape
+    opt: Shape
+    max: Shape
+
+    @staticmethod
+    def fixed(shape: Shape) -> "ShapeRange":
+        return ShapeRange(shape, shape, shape)
+
+    @property
+    def dynamic(self) -> bool:
+        return self.min != self.max
+
+    def contains(self, shape: tuple[int, ...]) -> bool:
+        return len(shape) == 4 and all(lo <= v <= hi for lo, v, hi in zip(self.min, shape, self.max))
+
+    def tag(self) -> str:
+        if self.dynamic:
+            # Independe da resolução: uma engine por modelo serve para todos os vídeos.
+            return "dyn_b{}_s{}x{}".format(self.max[0], self.max[2], self.max[3])
+        return "x".join(map(str, self.max))
+
+
+def engine_path(cache_key: str, rng: ShapeRange) -> Path:
     trt = _trt()
-    dims = "x".join(map(str, shape))
-    return paths.trt_cache_dir() / f"{cache_key}_{dims}_trt{trt.__version__}_{_gpu_tag()}.engine"
+    return paths.trt_cache_dir() / f"{cache_key}_{rng.tag()}_trt{trt.__version__}_{_gpu_tag()}.engine"
 
 
-def _export_onnx(net: torch.nn.Module, sample: torch.Tensor, dest: Path) -> None:
+def _export_onnx(net: torch.nn.Module, sample: torch.Tensor, dest: Path, dynamic: bool) -> None:
     kwargs = dict(input_names=["input"], output_names=["output"])
+    # Exportador por tracing primeiro: lida bem com eixos dinâmicos nos modelos do
+    # spandrel (validado contra o PyTorch em Compact e RRDB 2x/4x).
+    axes = {"input": {0: "b", 2: "h", 3: "w"}, "output": {0: "b", 2: "oh", 3: "ow"}} if dynamic else None
     try:
-        torch.onnx.export(net, (sample,), str(dest), dynamo=True, external_data=False, **kwargs)
+        torch.onnx.export(net, (sample,), str(dest), dynamo=False, opset_version=17, dynamic_axes=axes, **kwargs)
         return
     except Exception as exc:  # noqa: BLE001
-        log.info("Exportação ONNX (dynamo) falhou (%s); usando exportador TorchScript.", exc)
-    torch.onnx.export(net, (sample,), str(dest), dynamo=False, opset_version=17, **kwargs)
+        if dynamic:
+            raise
+        log.info("Exportação ONNX (TorchScript) falhou (%s); usando dynamo.", exc)
+    torch.onnx.export(net, (sample,), str(dest), dynamo=True, external_data=False, **kwargs)
 
 
 def _make_progress_monitor(trt, say: LogFn, cancel: threading.Event | None, t0: float):
@@ -98,7 +133,7 @@ def _make_progress_monitor(trt, say: LogFn, cancel: threading.Event | None, t0: 
 
 def build_engine(
     net: torch.nn.Module,
-    shape: tuple[int, int, int, int],
+    rng: ShapeRange,
     dtype: torch.dtype,
     dest: Path,
     log_fn: LogFn | None = None,
@@ -106,11 +141,17 @@ def build_engine(
 ) -> None:
     trt = _trt()
     say = log_fn or log.info
-    say(
-        f"Construindo engine TensorRT para entrada {shape[2]}x{shape[3]} (lote {shape[0]}). "
-        "Acontece só uma vez por modelo/resolução; modelos de alta qualidade podem levar 5-15 min. "
-        "O programa NÃO travou — o andamento aparece abaixo."
-    )
+    if rng.dynamic:
+        say(
+            f"Construindo engine TensorRT deste modelo (até {rng.max[3]}x{rng.max[2]}, lote {rng.max[0]}). "
+            "Acontece UMA única vez por modelo e serve para qualquer resolução depois; "
+            "modelos de alta qualidade podem levar 5-15 min. O programa NÃO travou."
+        )
+    else:
+        say(
+            f"Construindo engine TensorRT para entrada {rng.opt[3]}x{rng.opt[2]} (lote {rng.opt[0]}). "
+            "Acontece só uma vez para este tamanho. O programa NÃO travou."
+        )
     t0 = time.perf_counter()
     stop_beat = threading.Event()
 
@@ -121,18 +162,18 @@ def build_engine(
     beat = threading.Thread(target=heartbeat, name="uu-trt-heartbeat", daemon=True)
     beat.start()
     try:
-        _build_engine(trt, net, shape, dtype, dest, say, cancel, t0)
+        _build_engine(trt, net, rng, dtype, dest, say, cancel, t0)
     finally:
         stop_beat.set()
 
 
-def _build_engine(trt, net, shape, dtype, dest: Path, say: LogFn, cancel, t0: float) -> None:
+def _build_engine(trt, net, rng: ShapeRange, dtype, dest: Path, say: LogFn, cancel, t0: float) -> None:
     logger = trt.Logger(trt.Logger.WARNING)
     with tempfile.TemporaryDirectory(prefix="uu_onnx_") as tmp:
         onnx_path = Path(tmp) / "model.onnx"
-        sample = torch.zeros(shape, dtype=dtype, device="cuda")
+        sample = torch.zeros(rng.opt, dtype=dtype, device="cuda")
         with torch.inference_mode():
-            _export_onnx(net, sample, onnx_path)
+            _export_onnx(net, sample, onnx_path, rng.dynamic)
         del sample
         torch.cuda.empty_cache()
 
@@ -163,7 +204,7 @@ def _build_engine(trt, net, shape, dtype, dest: Path, say: LogFn, cancel, t0: fl
         config.set_timing_cache(timing, True)
 
         profile = builder.create_optimization_profile()
-        profile.set_shape("input", shape, shape, shape)
+        profile.set_shape("input", rng.min, rng.opt, rng.max)
         config.add_optimization_profile(profile)
         monitor = _make_progress_monitor(trt, say, cancel, t0)
         if monitor is not None:
@@ -198,21 +239,22 @@ def _torch_dtype(trt_dtype) -> torch.dtype:
 
 
 class TrtRunner:
-    """Executa uma engine TensorRT de forma fixa usando tensores CUDA do PyTorch."""
+    """Executa uma engine TensorRT (forma fixa ou faixa dinâmica) com tensores CUDA do PyTorch."""
 
     def __init__(
         self,
         net: torch.nn.Module,
         dtype: torch.dtype,
-        shape: tuple[int, int, int, int],
+        rng: ShapeRange,
         cache_key: str,
         log_fn: LogFn | None = None,
         cancel: threading.Event | None = None,
     ) -> None:
         trt = _trt()
-        path = engine_path(cache_key, shape)
+        self.range = rng
+        path = engine_path(cache_key, rng)
         if not path.is_file():
-            build_engine(net, shape, dtype, path, log_fn, cancel)
+            build_engine(net, rng, dtype, path, log_fn, cancel)
         self._logger = trt.Logger(trt.Logger.WARNING)
         self._runtime = trt.Runtime(self._logger)
         self._engine = self._runtime.deserialize_cuda_engine(path.read_bytes())
@@ -223,15 +265,22 @@ class TrtRunner:
         names = [self._engine.get_tensor_name(i) for i in range(self._engine.num_io_tensors)]
         self._in = next(n for n in names if self._engine.get_tensor_mode(n) == trt.TensorIOMode.INPUT)
         self._out = next(n for n in names if self._engine.get_tensor_mode(n) == trt.TensorIOMode.OUTPUT)
-        self.shape = tuple(shape)
-        self._ctx.set_input_shape(self._in, self.shape)
         self._in_dtype = _torch_dtype(self._engine.get_tensor_dtype(self._in))
         self._out_dtype = _torch_dtype(self._engine.get_tensor_dtype(self._out))
-        self._out_shape = tuple(self._ctx.get_tensor_shape(self._out))
+        self._shape: tuple[int, ...] | None = None
+        self._out_shape: tuple[int, ...] = ()
+
+    def accepts(self, shape: tuple[int, ...]) -> bool:
+        return self.range.contains(shape)
 
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
-        if tuple(x.shape) != self.shape:
-            raise ValueError(f"Forma {tuple(x.shape)} difere da engine {self.shape}")
+        shape = tuple(x.shape)
+        if shape != self._shape:
+            if not self.accepts(shape):
+                raise ValueError(f"Forma {shape} fora da faixa da engine {self.range}")
+            self._ctx.set_input_shape(self._in, shape)
+            self._out_shape = tuple(self._ctx.get_tensor_shape(self._out))
+            self._shape = shape
         x = x.to(self._in_dtype).contiguous()
         out = torch.empty(self._out_shape, dtype=self._out_dtype, device=x.device)
         self._ctx.set_tensor_address(self._in, x.data_ptr())

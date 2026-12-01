@@ -1,0 +1,40 @@
+name: WinUI 3
+
+on:
+  push:
+    paths:
+      - "winui/**"
+      - ".github/workflows/winui.yml"
+  pull_request:
+    paths:
+      - "winui/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compilar (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publicar
+        run: dotnet publish winui/UniversalUpscaler.WinUI/UniversalUpscaler.WinUI.csproj -c Release -r win-x64 -o out/app
+
+      - name: Conferir executável
+        shell: pwsh
+        run: |
+          if (-not (Test-Path out/app/UniversalUpscaler.exe)) { throw "UniversalUpscaler.exe não foi gerado" }
+          Get-ChildItem out/app | Measure-Object -Property Length -Sum | ForEach-Object { "Arquivos: $($_.Count)  Tamanho: $([math]::Round($_.Sum/1MB)) MB" }
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: UniversalUpscaler-WinUI-x64
+          path: out/app
+          retention-days: 30

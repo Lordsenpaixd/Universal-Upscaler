@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="UniversalUpscaler.WinUI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Universal Upscaler">
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Barra de título personalizada (o conteúdo se estende sob ela, com Mica) -->
+        <Grid x:Name="AppTitleBar" Padding="16,0,0,0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <FontIcon Glyph="&#xE91B;" FontSize="16" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="Universal Upscaler" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="2" Text="RTX 4060 • Ryzen 5 5500" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+        </Grid>
+
+        <ScrollViewer Grid.Row="1">
+            <StackPanel Padding="24,4,24,24" Spacing="16">
+
+                <InfoBar x:Name="StatusBar" IsOpen="True" IsClosable="False" Severity="Informational"
+                         Title="Verificando sistema..." Message="Windows 11 26H2, RTX 4060, FFmpeg e TensorRT">
+                    <InfoBar.ActionButton>
+                        <Button x:Name="FfmpegButton" Content="Baixar FFmpeg" Visibility="Collapsed" Click="FfmpegButton_Click" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+
+                <!-- Arquivos -->
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="Arquivos" Style="{StaticResource CardTitleStyle}" Margin="0" />
+                        <Grid>
+                            <ListView x:Name="FileList" Height="190" SelectionMode="Extended" AllowDrop="True"
+                                      DragOver="FileList_DragOver" Drop="FileList_Drop"
+                                      BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" />
+                            <StackPanel x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6" IsHitTestVisible="False">
+                                <FontIcon Glyph="&#xE896;" FontSize="28" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                <TextBlock Text="Arraste vídeos, imagens ou pastas aqui" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Click="AddFiles_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8E5;" FontSize="14" /><TextBlock Text="Adicionar arquivos" /></StackPanel>
+                            </Button>
+                            <Button Click="AddFolder_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE8B7;" FontSize="14" /><TextBlock Text="Adicionar pasta" /></StackPanel>
+                            </Button>
+                            <Button Content="Remover selecionados" Click="RemoveSelected_Click" />
+                            <Button Content="Limpar" Click="Clear_Click" />
+                        </StackPanel>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OutputBox" Header="Pasta de saída" PlaceholderText="Mesma pasta do arquivo original" />
+                            <Button Grid.Column="1" Content="Escolher..." VerticalAlignment="Bottom" Click="ChooseOutput_Click" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Configurações -->
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Modelo e resolução" Style="{StaticResource CardTitleStyle}" Margin="0" />
+                            <ComboBox x:Name="ModelBox" Header="Modelo" HorizontalAlignment="Stretch" SelectionChanged="ModelBox_SelectionChanged" />
+                            <TextBlock x:Name="ModelDesc" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Slider x:Name="DenoiseSlider" Header="Denoise (preserva grão em valores baixos)" Minimum="0" Maximum="1"
+                                    StepFrequency="0.05" TickFrequency="0.25" TickPlacement="Outside" Value="0.5" Visibility="Collapsed" />
+                            <ComboBox x:Name="ResolutionBox" Header="Resolução final" HorizontalAlignment="Stretch">
+                                <x:String>Nativa do modelo (2x/4x)</x:String>
+                                <x:String>2x</x:String>
+                                <x:String>720p</x:String>
+                                <x:String>1080p (Full HD)</x:String>
+                                <x:String>1440p (QHD)</x:String>
+                                <x:String>2160p (4K UHD)</x:String>
+                            </ComboBox>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="1" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Vídeo (NVENC)" Style="{StaticResource CardTitleStyle}" Margin="0" />
+                            <ComboBox x:Name="CodecBox" Header="Codec" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="HEVC 10-bit" Tag="hevc" />
+                                <ComboBoxItem Content="AV1 10-bit" Tag="av1" />
+                                <ComboBoxItem Content="H.264 8-bit" Tag="h264" />
+                            </ComboBox>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <NumberBox x:Name="CqBox" Header="Qualidade (CQ)" Minimum="10" Maximum="35" Value="19"
+                                           SpinButtonPlacementMode="Compact" ToolTipService.ToolTip="Menor = melhor qualidade e arquivo maior. 17-21 é ótimo." />
+                                <ComboBox x:Name="PresetBox" Grid.Column="1" Header="Preset" HorizontalAlignment="Stretch">
+                                    <ComboBoxItem Content="p1 (rápido)" Tag="p1" />
+                                    <ComboBoxItem Content="p2" Tag="p2" />
+                                    <ComboBoxItem Content="p3" Tag="p3" />
+                                    <ComboBoxItem Content="p4" Tag="p4" />
+                                    <ComboBoxItem Content="p5" Tag="p5" />
+                                    <ComboBoxItem Content="p6" Tag="p6" />
+                                    <ComboBoxItem Content="p7 (qualidade)" Tag="p7" />
+                                </ComboBox>
+                            </Grid>
+                            <ComboBox x:Name="ContainerBox" Header="Contêiner" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="MKV (mantém legendas e fontes)" Tag="mkv" />
+                                <ComboBoxItem Content="MP4 (só áudio)" Tag="mp4" />
+                            </ComboBox>
+                            <ToggleSwitch x:Name="PreviewToggle" Toggled="PreviewToggle_Toggled" Header="Prévia (testar um trecho)" OffContent="Vídeo inteiro" OnContent="Só um trecho" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <NumberBox x:Name="PreviewSecs" Header="Duração (s)" Minimum="1" Maximum="600" Value="10"
+                                           SpinButtonPlacementMode="Compact" />
+                                <NumberBox x:Name="PreviewStart" Grid.Column="1" Header="A partir de (s)" Minimum="0" Maximum="86400" Value="120"
+                                           SpinButtonPlacementMode="Compact" />
+                            </Grid>
+                            <CheckBox x:Name="DeinterlaceBox" Content="Desentrelaçar (bwdif)" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Text="Desempenho" Style="{StaticResource CardTitleStyle}" Margin="0" />
+                            <ComboBox x:Name="BackendBox" Header="Backend" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="Automático" Tag="auto" />
+                                <ComboBoxItem Content="TensorRT (mais rápido)" Tag="tensorrt" />
+                                <ComboBoxItem Content="PyTorch CUDA" Tag="pytorch" />
+                            </ComboBox>
+                            <ComboBox x:Name="TileBox" Header="Blocos (tile)" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="Automático" Tag="auto" />
+                                <ComboBoxItem Content="Quadro inteiro" Tag="0" />
+                                <ComboBoxItem Content="1024" Tag="1024" />
+                                <ComboBoxItem Content="768" Tag="768" />
+                                <ComboBoxItem Content="512" Tag="512" />
+                                <ComboBoxItem Content="384" Tag="384" />
+                                <ComboBoxItem Content="256" Tag="256" />
+                            </ComboBox>
+                            <ComboBox x:Name="PriorityBox" Header="Prioridade da CPU" HorizontalAlignment="Stretch">
+                                <ComboBoxItem Content="Normal" Tag="normal" />
+                                <ComboBoxItem Content="Acima do normal" Tag="above" />
+                                <ComboBoxItem Content="Alta" Tag="high" />
+                            </ComboBox>
+                            <CheckBox x:Name="OverwriteBox" Content="Sobrescrever arquivos existentes" />
+                            <TextBlock x:Name="HardwareText" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Execução -->
+                <Border Style="{StaticResource CardStyle}">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="CurrentFileText" Text="Pronto para começar" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="ProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button x:Name="StartButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" MinWidth="140" Height="36"
+                                    IsEnabled="False" Click="Start_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE768;" FontSize="14" /><TextBlock Text="Iniciar" /></StackPanel>
+                            </Button>
+                            <Button x:Name="CancelButton" Grid.Column="2" MinWidth="120" Height="36" IsEnabled="False" Click="Cancel_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE71A;" FontSize="14" /><TextBlock Text="Cancelar" /></StackPanel>
+                            </Button>
+                        </Grid>
+                        <ProgressBar x:Name="FileProgress" Maximum="1" Value="0" />
+                        <ProgressBar x:Name="QueueProgress" Maximum="1" Value="0" Opacity="0.6" />
+                    </StackPanel>
+                </Border>
+
+                <Expander Header="Log" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="True">
+                    <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="220"
+                             FontFamily="Cascadia Mono, Consolas" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </Expander>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

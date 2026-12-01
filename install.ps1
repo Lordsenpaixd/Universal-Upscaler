@@ -6,7 +6,8 @@
 #>
 param(
     [switch]$NoTensorRT,
-    [switch]$SkipModels
+    [switch]$SkipModels,
+    [switch]$NoWinUI
 )
 
 $ErrorActionPreference = "Stop"
@@ -90,6 +91,22 @@ if ($LASTEXITCODE -ne 0) {
     winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements --silent
 }
 
+# ---------------------------------------------------------------- interface WinUI 3
+if (-not $NoWinUI) {
+    Step "Compilando a interface WinUI 3"
+    $hasSdk = $false
+    try { $hasSdk = [bool]((& dotnet --list-sdks 2>$null) -match '^10\.') } catch {}
+    if (-not $hasSdk) {
+        Write-Host "Instalando o .NET 10 SDK via winget..."
+        winget install --id Microsoft.DotNet.SDK.10 -e --accept-source-agreements --accept-package-agreements --silent
+        $env:PATH = "$env:ProgramFiles\dotnet;$env:PATH"
+    }
+    & "$PSScriptRoot\build-winui.bat" nopause
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Não foi possível compilar a WinUI 3; a interface PySide6 será usada." -ForegroundColor Yellow
+    }
+}
+
 # ---------------------------------------------------------------- modelos
 if (-not $SkipModels) {
     Step "Baixando modelos gratuitos (Real-ESRGAN, ~230 MB)"
@@ -101,6 +118,6 @@ Step "Diagnóstico"
 & $vpy -m universal_upscaler --check
 
 Write-Host "`nInstalação concluída!" -ForegroundColor Green
-Write-Host "  Interface gráfica : UniversalUpscaler.bat"
+Write-Host "  Interface gráfica : UniversalUpscaler.bat (WinUI 3; recompile com build-winui.bat)"
 Write-Host "  Linha de comando  : uupscale.bat arquivo.mkv --res 2160p"
 Write-Host "Dica: Painel de Controle NVIDIA > Configurações 3D > 'CUDA - Política de fallback de memória do sistema' = 'Preferir sem fallback' para python.exe"

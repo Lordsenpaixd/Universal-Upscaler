@@ -80,11 +80,13 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--image-workers", type=int, default=None, help="threads de CPU p/ imagens (padrão: auto)")
 
     p.add_argument("-y", "--overwrite", action="store_true")
+    p.add_argument("--suffix", default="_upscaled", help="sufixo do arquivo de saída")
     p.add_argument("--list-models", action="store_true", help="lista os modelos gratuitos")
     p.add_argument("--download-models", action="store_true", help="baixa todos os modelos do catálogo")
     p.add_argument("--check", action="store_true", help="verifica sistema, GPU, FFmpeg e TensorRT")
     p.add_argument("--install-ffmpeg", action="store_true", help="baixa um FFmpeg portátil com NVENC, se faltar")
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--json", action="store_true", help="eventos JSON por linha no stdout (usado pela interface WinUI 3)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -157,8 +159,46 @@ def cmd_check() -> int:
     return 0 if ok else 1
 
 
+def settings_from_args(args):
+    from .jobs import Settings
+
+    return Settings(
+        model=args.model,
+        denoise=args.denoise,
+        engine=EngineOptions(
+            backend=args.backend,
+            tile=args.tile,
+            tile_pad=args.tile_pad,
+            tile_batch=args.tile_batch,
+            compile=args.compile,
+            trt_dynamic=not args.trt_static,
+            half=not args.fp32,
+        ),
+        encoder=args.encoder,
+        cq=args.cq,
+        preset=args.preset,
+        target_height=RESOLUTIONS.get(args.res) if args.res else args.height,
+        target_scale=args.scale,
+        video_container="." + args.container,
+        image_format="." + args.image_format,
+        start=args.start,
+        duration=args.duration,
+        hw_decode=not args.no_hwdecode,
+        deinterlace=args.deinterlace,
+        overwrite=args.overwrite,
+        suffix=args.suffix,
+        priority=args.priority,
+        queue_frames=args.queue_frames,
+        image_workers=args.image_workers,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.json:
+        from .protocol import main_json
+
+        return main_json(args, settings_from_args)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
@@ -199,36 +239,9 @@ def main(argv: list[str] | None = None) -> int:
         build_parser().print_help()
         return 2
 
-    from .jobs import Callbacks, Session, Settings, collect_inputs
+    from .jobs import Callbacks, Session, collect_inputs
 
-    s = Settings(
-        model=args.model,
-        denoise=args.denoise,
-        engine=EngineOptions(
-            backend=args.backend,
-            tile=args.tile,
-            tile_pad=args.tile_pad,
-            tile_batch=args.tile_batch,
-            compile=args.compile,
-            trt_dynamic=not args.trt_static,
-            half=not args.fp32,
-        ),
-        encoder=args.encoder,
-        cq=args.cq,
-        preset=args.preset,
-        target_height=RESOLUTIONS.get(args.res) if args.res else args.height,
-        target_scale=args.scale,
-        video_container="." + args.container,
-        image_format="." + args.image_format,
-        start=args.start,
-        duration=args.duration,
-        hw_decode=not args.no_hwdecode,
-        deinterlace=args.deinterlace,
-        overwrite=args.overwrite,
-        priority=args.priority,
-        queue_frames=args.queue_frames,
-        image_workers=args.image_workers,
-    )
+    s = settings_from_args(args)
     try:
         files = collect_inputs(args.inputs)
         if not files:

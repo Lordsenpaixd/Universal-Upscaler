@@ -12,3 +12,6 @@ ffmpeg/
 *.pth
 *.safetensors
 *.partial.*
+app/
+winui/**/bin/
+winui/**/obj/

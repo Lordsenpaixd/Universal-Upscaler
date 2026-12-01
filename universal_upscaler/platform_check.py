@@ -120,7 +120,7 @@ def select_gpu() -> GpuInfo:
     if not torch.cuda.is_available():
         raise PlatformError(
             "CUDA não está disponível. Instale o driver NVIDIA mais recente (Game Ready ou "
-            "Studio, versão 570+) e o PyTorch com CUDA 12.8 (execute install.bat)."
+            "Studio, versão 580+) e o PyTorch com CUDA 13 (execute install.bat)."
         )
     found: list[str] = []
     for idx in range(torch.cuda.device_count()):

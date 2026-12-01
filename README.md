@@ -27,6 +27,12 @@ Opções: `install.ps1 -NoTensorRT` (só PyTorch) e `-SkipModels`.
 **Interface gráfica:** `UniversalUpscaler.bat` — arraste vídeos, imagens ou pastas, escolha
 modelo e resolução e clique em *Iniciar*. Use **Prévia** para testar 10 s antes do episódio inteiro.
 
+A interface principal é **nativa em WinUI 3** (Mica, controles Fluent do Windows 11), compilada
+pelo instalador em `app\UniversalUpscaler.exe` (ou manualmente com `build-winui.bat`, que exige o
+.NET 10 SDK). Se ela não estiver compilada, o atalho abre a interface alternativa em PySide6.
+A WinUI conversa com o motor Python pelo protocolo `python -m universal_upscaler --json`
+(eventos JSON por linha; veja `universal_upscaler/protocol.py`).
+
 **Linha de comando:**
 
 ```bat

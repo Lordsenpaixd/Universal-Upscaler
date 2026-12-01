@@ -168,7 +168,7 @@ public sealed partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------ arquivos
-    private void AddPaths(IEnumerable<string> paths)
+    private void AddPaths(params string[] paths)
     {
         foreach (var p in paths)
         {
@@ -190,7 +190,7 @@ public sealed partial class MainWindow : Window
         var picker = InitPicker(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary });
         foreach (var ext in MediaExtensions) picker.FileTypeFilter.Add(ext);
         var files = await picker.PickMultipleFilesAsync();
-        if (files is not null) AddPaths(files.Select(f => f.Path));
+        if (files is not null) AddPaths(files.Select(f => f.Path).ToArray());
     }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -198,7 +198,7 @@ public sealed partial class MainWindow : Window
         var picker = InitPicker(new FolderPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary });
         picker.FileTypeFilter.Add("*");
         var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) AddPaths([folder.Path]);
+        if (folder is not null) AddPaths(folder.Path);
     }
 
     private async void ChooseOutput_Click(object sender, RoutedEventArgs e)
@@ -238,7 +238,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var items = await e.DataView.GetStorageItemsAsync();
-            AddPaths(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)));
+            AddPaths(items.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p)).ToArray());
         }
         finally
         {
@@ -319,7 +319,7 @@ public sealed partial class MainWindow : Window
         QueueProgress.Value = 0;
         var finished = false;
 
-        var code = await _backend.RunAsync(BuildArgs(), ev => DispatcherQueue.TryEnqueue(() =>
+        var code = await _backend.RunAsync(BuildArgs().ToArray(), ev => DispatcherQueue.TryEnqueue(() =>
         {
             switch (ev.Type())
             {

@@ -55,7 +55,7 @@ public sealed class Backend
     }
 
     /// <summary>Executa um comando e chama <paramref name="onEvent"/> para cada evento.</summary>
-    public async Task<int> RunAsync(IEnumerable<string> args, Action<JsonElement> onEvent, bool trackAsCurrent = true)
+    public async Task<int> RunAsync(string[] args, Action<JsonElement> onEvent, bool trackAsCurrent = true)
     {
         var psi = new ProcessStartInfo(PythonPath)
         {

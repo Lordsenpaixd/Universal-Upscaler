@@ -183,7 +183,7 @@ def test_trt_dynamic_engine_reused_across_resolutions(monkeypatch):
     built = []
 
     class FakeRunner:
-        def __init__(self, net, dtype, rng, key, say, cancel):
+        def __init__(self, net, dtype, rng, key, say, cancel, opt_level=3):
             built.append(rng)
             self.net, self.range = net, rng
 
@@ -195,12 +195,14 @@ def test_trt_dynamic_engine_reused_across_resolutions(monkeypatch):
             return self.net(x)
 
     monkeypatch.setattr(trt_backend, "TrtRunner", FakeRunner)
-    up = Upscaler(make_model(Pointwise(4), 4, arch="Compact"), cpu_opts())
+    up = Upscaler(make_model(Pointwise(4), 4, arch="Compact"), cpu_opts(trt_dynamic=True))
     up.backend = "tensorrt"
     for h, w in [(1080, 1920), (720, 1280), (480, 854), (1080, 1440)]:
         assert up(torch.rand(1, 3, h, w)).shape == (1, 3, h * 4, w * 4)
     assert len(built) == 1 and built[0].dynamic  # uma única engine para todas as resoluções
-    assert built[0].opt == (1, 3, 1080, 1920) and built[0].max[2] >= 1920
+    assert built[0].opt == (1, 3, 1080, 1920)
+    # faixa justa na orientação paisagem (não 1984x1984): menos VRAM reservada
+    assert built[0].max[3] >= 1920 and built[0].max[2] <= 1152
     # 4K excede o quadro inteiro -> blocos, que ainda cabem na mesma engine
     up(torch.rand(1, 3, 2160, 3840))
     assert len(built) == 1
@@ -219,3 +221,31 @@ def test_shape_range():
     assert not r.contains((3, 3, 64, 64)) and not r.contains((1, 3, 800, 64))
     assert r.tag() == "dyn_b2_s768x768"
     assert ShapeRange.fixed((1, 3, 64, 64)).tag() == "1x3x64x64"
+
+
+def test_trt_compact_defaults_to_static_engines(monkeypatch):
+    from universal_upscaler import trt_backend
+
+    built = []
+
+    class FakeRunner:
+        def __init__(self, net, dtype, rng, key, say, cancel, opt_level=3):
+            built.append((rng, opt_level))
+            self.net, self.range = net, rng
+
+        def accepts(self, shape):
+            return self.range.contains(shape)
+
+        def __call__(self, x):
+            return self.net(x)
+
+    monkeypatch.setattr(trt_backend, "TrtRunner", FakeRunner)
+    up = Upscaler(make_model(Pointwise(4), 4, arch="Compact"), cpu_opts())
+    up.backend = "tensorrt"
+    up(torch.rand(1, 3, 1080, 1920))
+    up(torch.rand(1, 3, 1080, 1920))
+    up(torch.rand(1, 3, 720, 1280))
+    assert [r.dynamic for r, _ in built] == [False, False]  # uma engine exata por resolução
+    assert all(level == 5 for _, level in built)
+    heavy = Upscaler(make_model(Pointwise(4), 4, arch="ESRGAN"), cpu_opts())
+    assert heavy.trt_dynamic and heavy.trt_opt_level == 3

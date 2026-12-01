@@ -56,9 +56,10 @@ class EngineOptions:
     tile_pad: int = 16
     tile_batch: int | None = None
     compile: bool = False  # torch.compile (requer triton-windows)
-    #: Engine TensorRT dinâmica: uma por modelo, serve para qualquer resolução.
-    #: False = uma engine por resolução (ligeiramente mais rápida, mas rebuild a cada tamanho novo).
-    trt_dynamic: bool = True
+    #: Engine TensorRT dinâmica (uma por modelo, qualquer resolução) ou fixa (uma por resolução).
+    #: None = automático: fixa para modelos compactos (constroem em ~30 s e rodam mais rápido
+    #: sem a folga de memória da faixa dinâmica), dinâmica para os pesados (minutos de build).
+    trt_dynamic: bool | None = None
     device: str = "cuda"
     half: bool = True
 
@@ -145,12 +146,28 @@ class Upscaler:
         prof = self.profile
         pad = _ceil_to(max(0, self.opts.tile_pad), self.align)
         tile = _ceil_to(self.opts.tile or prof.tile, self.align) + 2 * pad
-        # lado máximo de um quadro inteiro 16:9 dentro do limite de pixels do perfil
-        full_side = math.isqrt(prof.full_frame_pixels * 16 // 9) + 1
-        side = _ceil_to(max(tile, full_side, opt[2], opt[3]), 64)
+        # Faixa justa: um quadro 16:9 dentro do limite de pixels do perfil, na orientação do
+        # primeiro quadro. Faixas folgadas fazem o TensorRT reservar VRAM para o pior caso e
+        # descartar as táticas mais rápidas numa GPU de 8 GB.
+        long_side = _ceil_to(math.isqrt(prof.full_frame_pixels * 16 // 9), self.align)
+        short_side = _ceil_to(math.ceil(prof.full_frame_pixels / long_side), self.align)
+        long_side = max(long_side, tile, max(opt[2], opt[3]))
+        short_side = max(short_side, tile, min(opt[2], opt[3]))
+        h, w = (short_side, long_side) if opt[2] <= opt[3] else (long_side, short_side)
         batch = max(opt[0], self.opts.tile_batch or prof.tile_batch)
         lo = max(self.align, self.model.minimum)
-        return trt_backend.ShapeRange((1, 3, lo, lo), tuple(opt), (batch, 3, side, side))
+        return trt_backend.ShapeRange((1, 3, lo, lo), tuple(opt), (batch, 3, h, w))
+
+    @property
+    def trt_opt_level(self) -> int:
+        # Compactos constroem rápido: vale buscar mais táticas (nível 5). Pesados: padrão 3.
+        return 5 if self.model.arch == "Compact" else 3
+
+    @property
+    def trt_dynamic(self) -> bool:
+        if self.opts.trt_dynamic is not None:
+            return self.opts.trt_dynamic
+        return self.model.arch != "Compact"
 
     def _run_net(self, x: torch.Tensor) -> torch.Tensor:
         if self.backend == "tensorrt":
@@ -161,13 +178,17 @@ class Upscaler:
             if runner is None:
                 try:
                     key = f"{self.model.arch}-{self.model.fingerprint}"
-                    if self.opts.trt_dynamic and self._trt_dyn is None:
+                    if self.trt_dynamic and self._trt_dyn is None:
                         rng = self.trt_range(shape)
-                        runner = trt_backend.TrtRunner(self.net, self.dtype, rng, key, self.say, self.cancel)
+                        runner = trt_backend.TrtRunner(
+                            self.net, self.dtype, rng, key, self.say, self.cancel, self.trt_opt_level
+                        )
                         self._trt_dyn = runner
                     else:  # fora da faixa dinâmica (ou modo estático): engine só para esta forma
                         rng = trt_backend.ShapeRange.fixed(shape)
-                        runner = trt_backend.TrtRunner(self.net, self.dtype, rng, key, self.say, self.cancel)
+                        runner = trt_backend.TrtRunner(
+                            self.net, self.dtype, rng, key, self.say, self.cancel, self.trt_opt_level
+                        )
                         self._trt[shape] = runner
                 except (torch.cuda.OutOfMemoryError, Cancelled):
                     raise

@@ -283,3 +283,16 @@ def test_encoder_failure_is_reported(tmp_path, monkeypatch, cpu_encoders):
     with pytest.raises(RuntimeError, match="FFmpeg"):
         video.upscale_video(cpu_upscaler(), job)
     assert not (tmp_path / "out.mkv").exists()
+
+
+@needs_ffmpeg
+def test_preview_start_after_end_is_recentred(tmp_path, cpu_encoders):
+    src = tmp_path / "curto.mkv"
+    make_video(src, frames=48)  # 2 s
+    dst = tmp_path / "out.mkv"
+    logs = []
+    job = video.VideoJob(src, dst, encoder="t264", start=120, duration=1.0, hw_decode=False, queue_frames=4)
+    video.upscale_video(cpu_upscaler(), job, log_fn=logs.append)
+    v = next(s for s in streams(dst) if s["codec_type"] == "video")
+    assert abs(int(v["nb_read_frames"]) - 24) <= 1
+    assert any("passa do fim" in m for m in logs)

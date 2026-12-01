@@ -138,6 +138,7 @@ def build_engine(
     dest: Path,
     log_fn: LogFn | None = None,
     cancel: threading.Event | None = None,
+    opt_level: int = 3,
 ) -> None:
     trt = _trt()
     say = log_fn or log.info
@@ -162,12 +163,14 @@ def build_engine(
     beat = threading.Thread(target=heartbeat, name="uu-trt-heartbeat", daemon=True)
     beat.start()
     try:
-        _build_engine(trt, net, rng, dtype, dest, say, cancel, t0)
+        _build_engine(trt, net, rng, dtype, dest, say, cancel, t0, opt_level)
     finally:
         stop_beat.set()
 
 
-def _build_engine(trt, net, rng: ShapeRange, dtype, dest: Path, say: LogFn, cancel, t0: float) -> None:
+def _build_engine(
+    trt, net, rng: ShapeRange, dtype, dest: Path, say: LogFn, cancel, t0: float, opt_level: int = 3
+) -> None:
     logger = trt.Logger(trt.Logger.WARNING)
     with tempfile.TemporaryDirectory(prefix="uu_onnx_") as tmp:
         onnx_path = Path(tmp) / "model.onnx"
@@ -195,6 +198,10 @@ def _build_engine(trt, net, rng: ShapeRange, dtype, dest: Path, say: LogFn, canc
         config = builder.create_builder_config()
         # 8 GB de VRAM: limitamos o workspace para não disputar memória com o PyTorch.
         config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, 2 << 30)
+        try:
+            config.builder_optimization_level = opt_level
+        except AttributeError:
+            pass
         if not strongly_typed and dtype == torch.float16:
             # TensorRT antigo sem rede strongly typed: precisão FP16 via flag.
             config.set_flag(trt.BuilderFlag.FP16)
@@ -249,12 +256,13 @@ class TrtRunner:
         cache_key: str,
         log_fn: LogFn | None = None,
         cancel: threading.Event | None = None,
+        opt_level: int = 3,
     ) -> None:
         trt = _trt()
         self.range = rng
-        path = engine_path(cache_key, rng)
+        path = engine_path(f"{cache_key}-o{opt_level}", rng)
         if not path.is_file():
-            build_engine(net, rng, dtype, path, log_fn, cancel)
+            build_engine(net, rng, dtype, path, log_fn, cancel, opt_level)
         self._logger = trt.Logger(trt.Logger.WARNING)
         self._runtime = trt.Runtime(self._logger)
         self._engine = self._runtime.deserialize_cuda_engine(path.read_bytes())

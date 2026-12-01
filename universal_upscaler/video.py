@@ -197,6 +197,28 @@ class Progress:
 ProgressFn = Callable[[Progress], None]
 
 
+def _clock(sec: float) -> str:
+    sec = max(0, int(sec))
+    return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+
+def fit_trim(job: "VideoJob", info: "VideoInfo", say: Callable[[str], None] = log.info) -> "VideoJob":
+    """Garante que o trecho pedido (prévia) exista no vídeo.
+
+    Se o início estiver depois do fim (ex.: prévia "a partir de 120 s" num clipe de 79 s),
+    o trecho é centralizado no vídeo em vez de não produzir nenhum quadro.
+    """
+    if not job.start or info.duration <= 0 or job.start < info.duration - 0.5:
+        return job
+    dur = min(job.duration or info.duration, info.duration)
+    start = max(0.0, (info.duration - dur) / 2)
+    say(
+        f"Aviso: o início da prévia ({_clock(job.start)}) passa do fim do vídeo ({_clock(info.duration)}); "
+        f"usando o trecho {_clock(start)} a {_clock(start + dur)}."
+    )
+    return dataclasses.replace(job, start=start, duration=dur if job.duration else None)
+
+
 def output_size(w: int, h: int, scale: int, job: VideoJob) -> tuple[int, int]:
     """Calcula a resolução final (sempre par, exigência do 4:2:0)."""
     if job.target_height:
@@ -329,6 +351,28 @@ def _popen(cmd: list[str], priority: str, **kw) -> subprocess.Popen:
     return proc
 
 
+@dataclass
+class _StageStats:
+    """Tempo acumulado por estágio, para apontar o gargalo do pipeline."""
+
+    gpu: float = 0.0  # cálculo na GPU (cor + modelo + cor), medido por eventos CUDA
+    decode_wait: float = 0.0  # GPU esperando o decodificador
+    out_wait: float = 0.0  # GPU esperando buffer livre (encoder atrasado)
+    encode_wait: float = 0.0  # tempo escrevendo no pipe do encoder
+
+    def report(self, frames: int) -> str:
+        n = max(1, frames - 1)
+        ms = lambda v: v * 1000 / n  # noqa: E731
+        parts = {
+            "GPU (modelo)": ms(self.gpu),
+            "espera do decoder": ms(self.decode_wait),
+            "espera do encoder": ms(self.out_wait),
+        }
+        gargalo = max(parts, key=parts.get)
+        detail = " | ".join(f"{k} {v:.1f} ms" for k, v in parts.items())
+        return f"Por quadro: {detail} | escrita no NVENC {ms(self.encode_wait):.1f} ms -> gargalo: {gargalo}"
+
+
 class FrameConverter:
     """Conversões de entrada/saída executadas na GPU."""
 
@@ -363,6 +407,7 @@ def upscale_video(
         raise RuntimeError(f"Seu FFmpeg não possui {enc.ffmpeg_name}. Instale uma versão completa (Gyan.FFmpeg).")
 
     info = probe(job.input)
+    job = fit_trim(job, info, say)
     w, h = info.width, info.height
     out_w, out_h = output_size(w, h, up.scale, job)
     if max(out_w, out_h) > enc.max_dim:
@@ -392,6 +437,9 @@ def upscale_video(
     )
     if not in_fmt.yuv:
         say("Aviso: formato de croma incomum; conversão de cor da entrada feita pela CPU (mais lento).")
+    if job.start or job.duration:
+        end = (job.start or 0) + (job.duration or max(0.0, info.duration - (job.start or 0)))
+        say(f"Prévia: trecho {_clock(job.start or 0)} a {_clock(end)} (vídeo tem {_clock(info.duration)})")
     if info.interlaced and not job.deinterlace:
         say("Aviso: vídeo entrelaçado detectado; considere ativar o desentrelaçamento.")
     if info.is_hdr:
@@ -455,12 +503,16 @@ def upscale_video(
             item = ready_out.get()
             if item is _END:
                 break
-            event, out_buf, in_buf = item
+            event, out_buf, in_buf, gpu_events = item
             try:
                 if event is not None:
                     event.synchronize()
+                if gpu_events is not None:
+                    stats.gpu += gpu_events[0].elapsed_time(gpu_events[1]) / 1000.0
                 if not broken and not cancel.is_set():
+                    t_w = time.perf_counter()
                     writer.stdin.write(memoryview(out_buf.numpy()))
+                    stats.encode_wait += time.perf_counter() - t_w
             except BaseException as exc:  # noqa: BLE001
                 errors.append(exc)
                 broken = True
@@ -472,6 +524,8 @@ def upscale_video(
             writer.stdin.close()
         except OSError:
             pass
+
+    stats = _StageStats()
 
     t_read = threading.Thread(target=read_loop, name="uu-reader", daemon=True)
     t_write = threading.Thread(target=write_loop, name="uu-writer", daemon=True)
@@ -488,7 +542,9 @@ def upscale_video(
             while True:
                 if cancel.is_set():
                     break
+                t_r = time.perf_counter()
                 buf = ready_in.get()
+                stats.decode_wait += time.perf_counter() - t_r
                 if buf is _END:
                     break
                 if use_cuda:
@@ -499,12 +555,18 @@ def upscale_video(
                     compute.wait_stream(copy)
                     raw_in.record_stream(compute)
                     # 2) conversão + modelo no stream de cálculo
+                    g0, g1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
                     with torch.cuda.stream(compute):
+                        g0.record(compute)
                         y = up(conv.to_rgb(raw_in).to(up.dtype))
                         raw_out = conv.from_rgb(resize(y, out_h, out_w))
+                        g1.record(compute)
                         del y
+                    gpu_events = (g0, g1) if done > 0 else None  # 1º quadro inclui build/autotune
                     # 3) device->host no stream de cópia (sobrepõe ao próximo quadro)
+                    t_o = time.perf_counter()
                     out_buf = free_out.get()
+                    stats.out_wait += time.perf_counter() - t_o
                     copy.wait_stream(compute)
                     raw_out.record_stream(copy)
                     with torch.cuda.stream(copy):
@@ -518,7 +580,8 @@ def upscale_video(
                     out_buf = free_out.get()
                     out_buf.copy_(raw_out)
                     event = None
-                ready_out.put((event, out_buf, buf))
+                    gpu_events = None
+                ready_out.put((event, out_buf, buf, gpu_events))
                 done += 1
                 now = time.perf_counter()
                 if progress and (now - last_report > 0.25 or done == total):
@@ -575,4 +638,6 @@ def upscale_video(
     if progress:
         progress(Progress(done, done, done / max(elapsed, 1e-6), 0))
     say(f"Concluído: {done} quadros em {elapsed:.1f}s ({done / max(elapsed, 1e-6):.2f} fps) -> {job.output}")
+    if done > 1 and use_cuda:
+        say(stats.report(done))
     return job.output

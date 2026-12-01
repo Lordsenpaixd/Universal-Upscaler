@@ -171,7 +171,7 @@ def settings_from_args(args):
             tile_pad=args.tile_pad,
             tile_batch=args.tile_batch,
             compile=args.compile,
-            trt_dynamic=not args.trt_static,
+            trt_dynamic=False if args.trt_static else None,
             half=not args.fp32,
         ),
         encoder=args.encoder,

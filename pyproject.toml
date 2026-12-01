@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "universal-upscaler"
+version = "1.0.0"
+description = "Upscaler de anime e filmes otimizado para NVIDIA RTX 4060 (CUDA) no Windows 11 26H2"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+license = { text = "MIT" }
+classifiers = [
+    "Operating System :: Microsoft :: Windows :: Windows 11",
+    "Environment :: GPU :: NVIDIA CUDA :: 13",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Multimedia :: Video :: Conversion",
+]
+# O PyTorch com CUDA é instalado pelo install.ps1 a partir do índice oficial
+# (https://download.pytorch.org/whl/cu132) ANTES deste pacote.
+dependencies = [
+    "torch>=2.9",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "spandrel>=0.4.1",
+    "safetensors>=0.4",
+]
+
+[project.optional-dependencies]
+gui = ["PySide6>=6.8"]
+tensorrt = ["tensorrt-cu13>=10.13", "onnx>=1.17", "onnxscript>=0.3"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+uupscale = "universal_upscaler.cli:main"
+
+[project.gui-scripts]
+uupscale-gui = "universal_upscaler.gui:main"
+
+[tool.setuptools]
+packages = ["universal_upscaler"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"

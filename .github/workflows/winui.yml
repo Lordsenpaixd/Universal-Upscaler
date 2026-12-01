@@ -50,7 +50,7 @@ jobs:
           if (-not (Test-Path out/app/UniversalUpscaler.exe)) { throw "UniversalUpscaler.exe não foi gerado" }
           $pri = Get-ChildItem out/app -Filter *.pri
           "::notice::Arquivos .pri: $(($pri | ForEach-Object { "$($_.Name) ($([math]::Round($_.Length/1KB)) KB)" }) -join ', ')"
-          if (-not (Test-Path out/app/resources.pri)) { "::error::resources.pri ausente: o app não vai abrir"; exit 1 }
+          if (-not ((Test-Path out/app/resources.pri) -or (Test-Path out/app/UniversalUpscaler.pri))) { "::error::PRI do app ausente: o app não vai abrir"; exit 1 }
           Get-ChildItem out/app | Measure-Object -Property Length -Sum | ForEach-Object { "Arquivos: $($_.Count)  Tamanho: $([math]::Round($_.Sum/1MB)) MB" }
 
       - name: Autodiagnóstico do XAML

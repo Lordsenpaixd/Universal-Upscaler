@@ -50,6 +50,26 @@ jobs:
           if (-not (Test-Path out/app/UniversalUpscaler.exe)) { throw "UniversalUpscaler.exe não foi gerado" }
           Get-ChildItem out/app | Measure-Object -Property Length -Sum | ForEach-Object { "Arquivos: $($_.Count)  Tamanho: $([math]::Round($_.Sum/1MB)) MB" }
 
+      - name: Teste de abertura (o app precisa continuar aberto)
+        shell: pwsh
+        env:
+          UU_NO_DIALOG: "1"
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA "UniversalUpscaler\logs\winui-crash.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $since = Get-Date
+          $p = Start-Process -FilePath out/app/UniversalUpscaler.exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) {
+            "::error::O app fechou sozinho (código $($p.ExitCode))"
+            if (Test-Path $log) { Get-Content $log | Select-Object -First 30 | ForEach-Object { "::error::$($_ -replace '%','%25')" } }
+            Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2; StartTime=$since} -ErrorAction SilentlyContinue |
+              Select-Object -First 4 | ForEach-Object { "::error::[$($_.ProviderName)] $(($_.Message -replace '%','%25' -replace "`r?`n",' | ').Substring(0, [Math]::Min(1500, $_.Message.Length)))" }
+            exit 1
+          }
+          "::notice::App aberto e respondendo após 20 s (janela: '$($p.MainWindowTitle)')"
+          Stop-Process -Id $p.Id -Force
+
       - uses: actions/upload-artifact@v5
         with:
           name: UniversalUpscaler-WinUI-x64

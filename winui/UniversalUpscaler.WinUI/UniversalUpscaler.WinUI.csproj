@@ -27,6 +27,8 @@
     <LangVersion>latest</LangVersion>
     <Version>1.0.0</Version>
     <Product>Universal Upscaler</Product>
+    <!-- Main próprio em Program.cs (registra falhas de inicialização) -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

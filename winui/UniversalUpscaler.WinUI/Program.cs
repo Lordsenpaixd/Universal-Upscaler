@@ -46,6 +46,11 @@ public static class Program
     public static void Report(Exception? ex, string where)
     {
         var text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {where}: {ex}\n";
+        if (ex is null)
+        {
+            try { File.AppendAllText(CrashLogPath, text); } catch (Exception) { }
+            return;
+        }
         try { File.AppendAllText(CrashLogPath, text + "\n"); } catch (Exception) { }
         Console.Error.WriteLine(text);
         if (Environment.GetEnvironmentVariable("UU_NO_DIALOG") != "1")

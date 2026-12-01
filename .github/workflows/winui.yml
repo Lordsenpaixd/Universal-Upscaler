@@ -50,6 +50,19 @@ jobs:
           if (-not (Test-Path out/app/UniversalUpscaler.exe)) { throw "UniversalUpscaler.exe não foi gerado" }
           Get-ChildItem out/app | Measure-Object -Property Length -Sum | ForEach-Object { "Arquivos: $($_.Count)  Tamanho: $([math]::Round($_.Sum/1MB)) MB" }
 
+      - name: Autodiagnóstico do XAML
+        shell: pwsh
+        env:
+          UU_NO_DIALOG: "1"
+          UU_XAML_SELFTEST: "1"
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA "UniversalUpscaler\logs\winui-crash.log"
+          Remove-Item $log -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath out/app/UniversalUpscaler.exe -PassThru
+          $p.WaitForExit(60000) | Out-Null
+          if (Test-Path $log) { Get-Content $log | Select-Object -First 12 | ForEach-Object { "::warning::$($_ -replace '%','%25')" } }
+          else { "::warning::autodiagnóstico não gerou log" }
+
       - name: Teste de abertura (o app precisa continuar aberto)
         shell: pwsh
         env:

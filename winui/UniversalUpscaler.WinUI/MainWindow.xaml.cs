@@ -28,7 +28,8 @@ public sealed partial class MainWindow : Window
 
     private readonly ObservableCollection<string> _files = [];
     private readonly AppSettings _settings = AppSettings.Load();
-    private readonly Backend? _backend = Backend.Locate();
+    private Backend? _backend = Backend.Locate();
+    private Func<Task>? _statusAction;
     private readonly Dictionary<string, (string Description, bool Denoise)> _modelInfo = [];
     private readonly StringBuilder _log = new();
     private bool _platformOk;
@@ -40,6 +41,8 @@ public sealed partial class MainWindow : Window
         SystemBackdrop = new MicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        var icon = Path.Combine(AppContext.BaseDirectory, "app.ico");
+        if (File.Exists(icon)) AppWindow.SetIcon(icon);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1320, 960));
 
         FileList.ItemsSource = _files;
@@ -59,10 +62,20 @@ public sealed partial class MainWindow : Window
     {
         if (_backend is null)
         {
-            ShowStatus(InfoBarSeverity.Error, "Motor não encontrado",
-                "Não achei a pasta .venv. Execute install.bat na pasta do Universal Upscaler e abra o programa por lá.");
+            if (Backend.FindAppRoot() is not null)
+            {
+                ShowStatus(InfoBarSeverity.Warning, "Componentes não instalados",
+                    "Falta instalar o PyTorch CUDA, TensorRT, FFmpeg e os modelos (vários GB, 10 a 30 minutos).");
+                ShowStatusAction("Instalar agora", RunInstallerAsync);
+            }
+            else
+            {
+                ShowStatus(InfoBarSeverity.Error, "Motor não encontrado",
+                    "Abra o programa pela pasta do Universal Upscaler (onde fica o install.bat).");
+            }
             return;
         }
+        HideStatusAction();
 
         await _backend.RunAsync(["--list-models"], e =>
         {
@@ -104,7 +117,8 @@ public sealed partial class MainWindow : Window
     private void OnCheck(JsonElement e)
     {
         _platformOk = e.Bool("ok");
-        FfmpegButton.Visibility = e.Bool("ffmpeg_missing") ? Visibility.Visible : Visibility.Collapsed;
+        if (e.Bool("ffmpeg_missing")) ShowStatusAction("Baixar FFmpeg", DownloadFfmpegAsync);
+        else HideStatusAction();
 
         var parts = new List<string>();
         if (e.Has("windows")) parts.Add(e.Str("windows"));
@@ -128,11 +142,62 @@ public sealed partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------ FFmpeg
-    private async void FfmpegButton_Click(object sender, RoutedEventArgs e)
+    private void ShowStatusAction(string text, Func<Task> action)
+    {
+        StatusActionButton.Content = text;
+        StatusActionButton.Visibility = Visibility.Visible;
+        _statusAction = action;
+    }
+
+    private void HideStatusAction()
+    {
+        StatusActionButton.Visibility = Visibility.Collapsed;
+        _statusAction = null;
+    }
+
+    private async void StatusAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_statusAction is null || _busy) return;
+        StatusActionButton.IsEnabled = false;
+        try { await _statusAction(); }
+        finally { StatusActionButton.IsEnabled = true; }
+    }
+
+    /// <summary>Roda o install.ps1 numa janela de console visível e recarrega o motor ao final.</summary>
+    private async Task RunInstallerAsync()
+    {
+        var root = Backend.FindAppRoot();
+        if (root is null) return;
+        SetBusy(true);
+        CancelButton.IsEnabled = false;
+        ShowStatus(InfoBarSeverity.Informational, "Instalando componentes...",
+            "Acompanhe na janela do PowerShell. Isso pode levar de 10 a 30 minutos.");
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = true,
+                WorkingDirectory = root,
+            };
+            foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(root, "install.ps1"), "-FromSetup" })
+                psi.ArgumentList.Add(a);
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc is not null) await proc.WaitForExitAsync();
+        }
+        catch (Exception ex)
+        {
+            Program.Report(ex, "Instalador", showDialog: false);
+            AppendLog($"Não foi possível iniciar o instalador: {ex.Message}");
+        }
+        SetBusy(false);
+        _backend = Backend.Locate();
+        await InitializeBackendAsync();
+    }
+
+    private async Task DownloadFfmpegAsync()
     {
         if (_backend is null || _busy) return;
         SetBusy(true);
-        FfmpegButton.IsEnabled = false;
         CurrentFileText.Text = "Baixando FFmpeg...";
         FileProgress.IsIndeterminate = true;
         var failed = "";
@@ -159,7 +224,6 @@ public sealed partial class MainWindow : Window
             }
         }));
         FileProgress.IsIndeterminate = false;
-        FfmpegButton.IsEnabled = true;
         SetBusy(false);
         CurrentFileText.Text = string.IsNullOrEmpty(failed) ? "FFmpeg instalado." : "Falha ao baixar o FFmpeg.";
         ProgressText.Text = failed;

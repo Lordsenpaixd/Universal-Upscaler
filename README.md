@@ -12,6 +12,13 @@ exclusivamente para:
 
 ## Instalação
 
+**Jeito mais fácil:** baixe o **`UniversalUpscaler-Setup-*.exe`** na página de
+[Releases](https://github.com/Lordsenpaixd/Universal-Upscaler/releases/latest) e execute. Ele instala
+sem pedir administrador, cria atalhos e baixa os componentes (PyTorch CUDA, TensorRT, FFmpeg e
+modelos — vários GB). O mesmo release tem uma versão portátil em ZIP.
+
+**A partir do código-fonte:**
+
 1. Baixe/clone este repositório.
 2. Dê dois cliques em **`install.bat`**. Ele:
    - confere o Windows 11 26H2, a RTX 4060 e o driver;

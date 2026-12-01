@@ -30,6 +30,7 @@
     <LangVersion>latest</LangVersion>
     <Version>1.0.0</Version>
     <Product>Universal Upscaler</Product>
+    <ApplicationIcon>..\..\assets\app.ico</ApplicationIcon>
     <!-- Main próprio em Program.cs (registra falhas de inicialização) -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -37,6 +38,7 @@
   <ItemGroup>
     <!-- usado pelo autodiagnóstico de XAML (XamlSelfTest) -->
     <EmbeddedResource Include="MainWindow.xaml" LogicalName="MainWindow.xaml" />
+    <Content Include="..\..\assets\app.ico" Link="app.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

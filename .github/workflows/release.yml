@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publicar release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Versão
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Empacotar (WinUI + ZIP + instalador)
+        shell: pwsh
+        run: ./installer/package.ps1 -Version $env:VERSION
+
+      - name: Teste de abertura do app empacotado
+        shell: pwsh
+        env:
+          UU_NO_DIALOG: "1"
+        run: ./installer/smoke-test.ps1 -Exe dist/UniversalUpscaler/app/UniversalUpscaler.exe
+
+      - name: Criar release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = Get-ChildItem dist -File | Where-Object { $_.Extension -in ".zip", ".exe" } | ForEach-Object { $_.FullName }
+          gh release create "${{ github.ref_name }}" @files --title "Universal Upscaler $env:VERSION" --notes-file installer/RELEASE_NOTES.md --verify-tag

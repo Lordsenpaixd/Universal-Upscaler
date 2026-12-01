@@ -31,7 +31,7 @@
                 <InfoBar x:Name="StatusBar" IsOpen="True" IsClosable="False" Severity="Informational"
                          Title="Verificando sistema..." Message="Windows 11 26H2, RTX 4060, FFmpeg e TensorRT">
                     <InfoBar.ActionButton>
-                        <Button x:Name="FfmpegButton" Content="Baixar FFmpeg" Visibility="Collapsed" Click="FfmpegButton_Click" />
+                        <Button x:Name="StatusActionButton" Content="Baixar FFmpeg" Visibility="Collapsed" Click="StatusAction_Click" />
                     </InfoBar.ActionButton>
                 </InfoBar>
 

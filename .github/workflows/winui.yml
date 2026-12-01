@@ -2,12 +2,14 @@ name: WinUI 3
 
 on:
   push:
+    branches: ["**"]
     paths:
       - "winui/**"
+      - "installer/**"
+      - "assets/**"
+      - "install.ps1"
       - ".github/workflows/winui.yml"
   pull_request:
-    paths:
-      - "winui/**"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +17,7 @@ permissions:
 
 jobs:
   build:
-    name: Compilar (Windows x64)
+    name: Compilar e empacotar (Windows x64)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -24,70 +26,20 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Ambiente
+      - name: Empacotar (WinUI + ZIP + instalador)
         shell: pwsh
-        run: |
-          dotnet --info | Select-Object -First 25
-          "::notice::$(dotnet --version) em $([Environment]::OSVersion.VersionString)"
+        run: ./installer/package.ps1 -Version 0.0.0-ci
 
-      - name: Publicar
-        shell: pwsh
-        run: |
-          dotnet publish winui/UniversalUpscaler.WinUI/UniversalUpscaler.WinUI.csproj -c Release -r win-x64 -o out/app -clp:NoSummary 2>&1 | Tee-Object -FilePath build.log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            # Cada erro vira uma anotação (visível na API de check runs)
-            Get-Content build.log | Where-Object { $_ -match '(?i)\berror\b' } | Select-Object -Unique -First 40 | ForEach-Object {
-              $msg = $_ -replace '%', '%25' -replace "`r", '' -replace "`n", ' '
-              "::error::$msg"
-            }
-            exit $code
-          }
-
-      - name: Conferir executável
-        shell: pwsh
-        run: |
-          if (-not (Test-Path out/app/UniversalUpscaler.exe)) { throw "UniversalUpscaler.exe não foi gerado" }
-          $pri = Get-ChildItem out/app -Filter *.pri
-          "::notice::Arquivos .pri: $(($pri | ForEach-Object { "$($_.Name) ($([math]::Round($_.Length/1KB)) KB)" }) -join ', ')"
-          if (-not ((Test-Path out/app/resources.pri) -or (Test-Path out/app/UniversalUpscaler.pri))) { "::error::PRI do app ausente: o app não vai abrir"; exit 1 }
-          Get-ChildItem out/app | Measure-Object -Property Length -Sum | ForEach-Object { "Arquivos: $($_.Count)  Tamanho: $([math]::Round($_.Sum/1MB)) MB" }
-
-      - name: Autodiagnóstico do XAML
+      - name: Teste de abertura do app empacotado
         shell: pwsh
         env:
           UU_NO_DIALOG: "1"
-          UU_XAML_SELFTEST: "1"
-        run: |
-          $log = Join-Path $env:LOCALAPPDATA "UniversalUpscaler\logs\winui-crash.log"
-          Remove-Item $log -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath out/app/UniversalUpscaler.exe -PassThru
-          $p.WaitForExit(60000) | Out-Null
-          if (Test-Path $log) { Get-Content $log | Select-Object -First 12 | ForEach-Object { "::warning::$($_ -replace '%','%25')" } }
-          else { "::warning::autodiagnóstico não gerou log" }
-
-      - name: Teste de abertura (o app precisa continuar aberto)
-        shell: pwsh
-        env:
-          UU_NO_DIALOG: "1"
-        run: |
-          $log = Join-Path $env:LOCALAPPDATA "UniversalUpscaler\logs\winui-crash.log"
-          Remove-Item $log -ErrorAction SilentlyContinue
-          $since = Get-Date
-          $p = Start-Process -FilePath out/app/UniversalUpscaler.exe -PassThru
-          Start-Sleep -Seconds 20
-          if ($p.HasExited) {
-            "::error::O app fechou sozinho (código $($p.ExitCode))"
-            if (Test-Path $log) { Get-Content $log | Select-Object -First 30 | ForEach-Object { "::error::$($_ -replace '%','%25')" } }
-            Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2; StartTime=$since} -ErrorAction SilentlyContinue |
-              Select-Object -First 4 | ForEach-Object { "::error::[$($_.ProviderName)] $(($_.Message -replace '%','%25' -replace "`r?`n",' | ').Substring(0, [Math]::Min(1500, $_.Message.Length)))" }
-            exit 1
-          }
-          "::notice::App aberto e respondendo após 20 s (janela: '$($p.MainWindowTitle)')"
-          Stop-Process -Id $p.Id -Force
+        run: ./installer/smoke-test.ps1 -Exe dist/UniversalUpscaler/app/UniversalUpscaler.exe
 
       - uses: actions/upload-artifact@v5
         with:
-          name: UniversalUpscaler-WinUI-x64
-          path: out/app
-          retention-days: 30
+          name: UniversalUpscaler-ci
+          path: |
+            dist/*.zip
+            dist/*.exe
+          retention-days: 14

@@ -7,7 +7,9 @@
 param(
     [switch]$NoTensorRT,
     [switch]$SkipModels,
-    [switch]$NoWinUI
+    [switch]$NoWinUI,
+    # Executado pelo instalador (.exe): mantém a janela aberta ao final para leitura
+    [switch]$FromSetup
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,7 +20,11 @@ $TorchIndex = "https://download.pytorch.org/whl/cu132"   # PyTorch + CUDA 13.2 (
 $MinDriver  = 580                                         # CUDA 13.x exige driver R580+
 
 function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
-function Fail($msg) { Write-Host "`n[ERRO] $msg" -ForegroundColor Red; exit 1 }
+function Fail($msg) {
+    Write-Host "`n[ERRO] $msg" -ForegroundColor Red
+    if ($FromSetup) { Read-Host "`nPressione Enter para fechar" | Out-Null }
+    exit 1
+}
 
 # ---------------------------------------------------------------- Windows 11 26H2
 Step "Verificando o Windows"
@@ -92,7 +98,10 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # ---------------------------------------------------------------- interface WinUI 3
-if (-not $NoWinUI) {
+$prebuilt = Test-Path (Join-Path $PSScriptRoot "app\UniversalUpscaler.exe")
+if ($prebuilt -and -not (Test-Path (Join-Path $PSScriptRoot "winui"))) {
+    Write-Host "`nInterface WinUI 3 já incluída (versão de release)."
+} elseif (-not $NoWinUI) {
     Step "Compilando a interface WinUI 3"
     $hasSdk = $false
     try { $hasSdk = [bool]((& dotnet --list-sdks 2>$null) -match '^10\.') } catch {}
@@ -121,3 +130,7 @@ Write-Host "`nInstalação concluída!" -ForegroundColor Green
 Write-Host "  Interface gráfica : UniversalUpscaler.bat (WinUI 3; recompile com build-winui.bat)"
 Write-Host "  Linha de comando  : uupscale.bat arquivo.mkv --res 2160p"
 Write-Host "Dica: Painel de Controle NVIDIA > Configurações 3D > 'CUDA - Política de fallback de memória do sistema' = 'Preferir sem fallback' para python.exe"
+if ($FromSetup) {
+    Write-Host "`nTudo pronto. Esta janela fecha em 10 segundos..." -ForegroundColor Green
+    Start-Sleep -Seconds 10
+}

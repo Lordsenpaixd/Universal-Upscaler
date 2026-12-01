@@ -44,6 +44,18 @@ public sealed class Backend
         return null;
     }
 
+    /// <summary>Pasta do programa (com install.ps1), mesmo antes de o ambiente Python existir.</summary>
+    public static string? FindAppRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "install.ps1")) && Directory.Exists(Path.Combine(dir.FullName, "universal_upscaler")))
+                return dir.FullName;
+        }
+        return null;
+    }
+
     public bool IsRunning
     {
         get { lock (_gate) return _current is { HasExited: false }; }

@@ -79,6 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--list-models", action="store_true", help="lista os modelos gratuitos")
     p.add_argument("--download-models", action="store_true", help="baixa todos os modelos do catálogo")
     p.add_argument("--check", action="store_true", help="verifica sistema, GPU, FFmpeg e TensorRT")
+    p.add_argument("--install-ffmpeg", action="store_true", help="baixa um FFmpeg portátil com NVENC, se faltar")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
@@ -166,6 +167,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.check:
         return cmd_check()
+    if args.install_ffmpeg:
+        try:
+            print(f"FFmpeg já disponível: {paths.ffmpeg()}")
+            return 0
+        except paths.ToolNotFoundError:
+            pass
+        last = [-1]
+
+        def show(d: int, t: int) -> None:
+            pct = d * 100 // max(t, 1)
+            if pct != last[0]:
+                last[0] = pct
+                print(f"\r  {pct}%", end="", flush=True)
+
+        try:
+            paths.download_ffmpeg(show, lambda m: print("\n" + m))
+        except RuntimeError as e:
+            print(f"\nERRO: {e}", file=sys.stderr)
+            return 1
+        return 0
     if args.download_models:
         models.download_all(lambda n, d, t: print(f"\r{n}: {d * 100 // max(t, 1)}%", end="", flush=True))
         print("\nModelos prontos em", paths.models_dir())

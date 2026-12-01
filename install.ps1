@@ -82,10 +82,11 @@ if ($LASTEXITCODE -ne 0) {
 
 # ---------------------------------------------------------------- FFmpeg (NVENC/NVDEC)
 Step "Verificando FFmpeg"
-$ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
-$wingetLink = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\ffmpeg.exe"
-if (-not $ff -and -not (Test-Path $wingetLink)) {
-    Write-Host "Instalando FFmpeg (build completa com NVENC) via winget..."
+# Usa um FFmpeg já instalado (PATH, winget, scoop, choco) ou baixa uma versão portátil
+# verificada por SHA-256 para %LOCALAPPDATA%\UniversalUpscaler\ffmpeg (sem depender do PATH).
+& $vpy -m universal_upscaler --install-ffmpeg
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Download direto falhou; tentando via winget..." -ForegroundColor Yellow
     winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements --silent
 }
 

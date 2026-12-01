@@ -59,12 +59,23 @@ def _fmt_time(sec: float | None) -> str:
 
 
 class CheckWorker(QObject):
-    done = Signal(bool, str)
+    #: (ok, mensagem, falta_ffmpeg)
+    done = Signal(bool, str, bool)
 
     def run(self) -> None:
         try:
             win, gpu = platform_check.verify_platform()
+        except Exception as exc:  # noqa: BLE001
+            self.done.emit(False, str(exc), False)
+            return
+        try:
+            paths.reset_tool_cache()
             ff = paths.ffmpeg()
+            paths.ffprobe()
+        except paths.ToolNotFoundError:
+            self.done.emit(False, f"{gpu.pretty}  •  FFmpeg não encontrado", True)
+            return
+        try:
             missing = [e.label for e in ENCODERS.values() if e.ffmpeg_name not in paths.available_encoders()]
             from . import trt_backend
 
@@ -75,7 +86,20 @@ class CheckWorker(QObject):
                 msg += "  •  perfil Ryzen 5 5500 (PCIe 3.0: cor YUV na GPU, 6 threads decoder, 5 p/ imagens)"
             if missing:
                 msg += f"\nAviso: FFmpeg sem {', '.join(missing)} ({ff})"
-            self.done.emit(True, msg)
+            self.done.emit(True, msg, False)
+        except Exception as exc:  # noqa: BLE001
+            self.done.emit(False, str(exc), False)
+
+
+class FfmpegDownloader(QObject):
+    progress = Signal(int, int)
+    log = Signal(str)
+    done = Signal(bool, str)
+
+    def run(self) -> None:
+        try:
+            dest = paths.download_ffmpeg(lambda d, t: self.progress.emit(d, t), self.log.emit)
+            self.done.emit(True, str(dest))
         except Exception as exc:  # noqa: BLE001
             self.done.emit(False, str(exc))
 
@@ -315,13 +339,58 @@ class MainWindow(QMainWindow):
         self._check.done.connect(self._check_thread.quit)
         self._check_thread.start()
 
-    def on_check(self, ok: bool, msg: str) -> None:
+    def on_check(self, ok: bool, msg: str, ffmpeg_missing: bool = False) -> None:
         self.platform_ok = ok
         self.status.setText(("✔ " if ok else "✖ ") + msg)
         self.status.setStyleSheet(f"color: {'#7c7' if ok else '#f77'}; font-weight: bold;")
         self.start_btn.setEnabled(ok)
-        if not ok:
+        if ffmpeg_missing:
+            answer = QMessageBox.question(
+                self,
+                "FFmpeg necessário",
+                "O FFmpeg (usado para ler e gravar vídeos com NVDEC/NVENC) não foi encontrado.\n\n"
+                "Baixar agora uma versão portátil verificada (~100 MB)?\n"
+                f"Ela fica em {paths.bundled_ffmpeg_dir()}",
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self.download_ffmpeg()
+        elif not ok:
             QMessageBox.critical(self, "Plataforma não suportada", msg)
+
+    def download_ffmpeg(self) -> None:
+        self.status.setText("Baixando FFmpeg...")
+        self.status.setStyleSheet("color: #fc6; font-weight: bold;")
+        self.file_lbl.setText("Baixando FFmpeg...")
+        self.bar.setRange(0, 0)
+        self._dl_thread = QThread(self)
+        self._dl = FfmpegDownloader()
+        self._dl.moveToThread(self._dl_thread)
+        self._dl_thread.started.connect(self._dl.run)
+        self._dl.log.connect(self.append_log)
+        self._dl.progress.connect(self._on_dl_progress)
+        self._dl.done.connect(self._on_dl_done)
+        self._dl.done.connect(self._dl_thread.quit)
+        self._dl_thread.start()
+
+    def _on_dl_progress(self, done: int, total: int) -> None:
+        if total:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(done * 1000 / total))
+            self.bar.setFormat(f"FFmpeg: {done / 1024**2:.0f}/{total / 1024**2:.0f} MB")
+
+    def _on_dl_done(self, ok: bool, msg: str) -> None:
+        self.bar.setRange(0, 1)
+        self.bar.setValue(1 if ok else 0)
+        self.bar.setFormat("%p%")
+        self.file_lbl.setText("FFmpeg instalado." if ok else "Falha ao baixar o FFmpeg.")
+        if not ok:
+            QMessageBox.critical(
+                self,
+                "Falha ao baixar o FFmpeg",
+                f"{msg}\n\nAlternativa: abra o Terminal e rode\n  winget install --id Gyan.FFmpeg -e\n"
+                "e depois reinicie o computador.",
+            )
+        self.run_check()
 
     def add_files(self) -> None:
         exts = " ".join(f"*{e}" for e in sorted(VIDEO_EXTS | IMAGE_EXTS))

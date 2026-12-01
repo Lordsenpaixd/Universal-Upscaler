@@ -20,6 +20,9 @@
     <!-- App sem pacote MSIX: um .exe comum, com o Windows App SDK embutido -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Obrigatório em app sem pacote: gera o resources.pri com os recursos de tema do WinUI.
+         Sem isso o app compila, mas falha ao abrir ("Cannot find a Resource ... TextFillColor...") -->
+    <EnableMsixTooling>true</EnableMsixTooling>
     <SelfContained>true</SelfContained>
     <PublishReadyToRun>true</PublishReadyToRun>
     <Nullable>enable</Nullable>

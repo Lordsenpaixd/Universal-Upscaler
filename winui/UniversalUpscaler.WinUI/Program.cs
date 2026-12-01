@@ -43,7 +43,7 @@ public static class Program
         }
     }
 
-    public static void Report(Exception? ex, string where)
+    public static void Report(Exception? ex, string where, bool showDialog = true)
     {
         var text = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {where}: {ex}\n";
         if (ex is null)
@@ -53,10 +53,10 @@ public static class Program
         }
         try { File.AppendAllText(CrashLogPath, text + "\n"); } catch (Exception) { }
         Console.Error.WriteLine(text);
-        if (Environment.GetEnvironmentVariable("UU_NO_DIALOG") != "1")
+        if (showDialog && Environment.GetEnvironmentVariable("UU_NO_DIALOG") != "1")
         {
             MessageBoxW(IntPtr.Zero,
-                $"O Universal Upscaler (WinUI 3) não conseguiu abrir.\n\n{ex?.GetType().Name}: {ex?.Message}\n\n" +
+                $"O Universal Upscaler (WinUI 3) encontrou um erro.\n\n{ex?.GetType().Name}: {ex?.Message}\n\n" +
                 $"Detalhes em:\n{CrashLogPath}\n\nUse a interface alternativa: .venv\\Scripts\\pythonw.exe -m universal_upscaler.gui",
                 "Universal Upscaler", 0x10);
         }

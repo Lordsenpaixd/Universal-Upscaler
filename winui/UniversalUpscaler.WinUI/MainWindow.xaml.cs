@@ -5,9 +5,8 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Windows.Storage.Pickers;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Storage;
-using Windows.Storage.Pickers;
 
 namespace UniversalUpscaler.WinUI;
 
@@ -179,34 +178,58 @@ public sealed partial class MainWindow : Window
         UpdateButtons();
     }
 
-    private T InitPicker<T>(T picker) where T : class
+    // Seletores do Windows App SDK (Microsoft.Windows.Storage.Pickers): feitos para WinUI 3 sem
+    // pacote. O seletor antigo (Windows.Storage.Pickers) derrubava o app neste cenário.
+    private async Task<string[]> PickFilesAsync(IEnumerable<string> extensions)
     {
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        return picker;
+        try
+        {
+            var picker = new FileOpenPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.VideosLibrary };
+            foreach (var ext in extensions) picker.FileTypeFilter.Add(ext);
+            var files = await picker.PickMultipleFilesAsync();
+            return files is null ? [] : files.Select(f => f.Path).ToArray();
+        }
+        catch (Exception ex)
+        {
+            PickerFailed(ex);
+            return [];
+        }
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        try
+        {
+            var picker = new FolderPicker(AppWindow.Id) { SuggestedStartLocation = PickerLocationId.VideosLibrary };
+            var folder = await picker.PickSingleFolderAsync();
+            return folder?.Path;
+        }
+        catch (Exception ex)
+        {
+            PickerFailed(ex);
+            return null;
+        }
+    }
+
+    private void PickerFailed(Exception ex)
+    {
+        Program.Report(ex, "Seletor de arquivos", showDialog: false);
+        AppendLog($"Não foi possível abrir o seletor ({ex.Message}). Arraste os arquivos para a lista.");
     }
 
     private async void AddFiles_Click(object sender, RoutedEventArgs e)
     {
-        var picker = InitPicker(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary });
-        foreach (var ext in MediaExtensions) picker.FileTypeFilter.Add(ext);
-        var files = await picker.PickMultipleFilesAsync();
-        if (files is not null) AddPaths(files.Select(f => f.Path).ToArray());
+        AddPaths(await PickFilesAsync(MediaExtensions));
     }
 
     private async void AddFolder_Click(object sender, RoutedEventArgs e)
     {
-        var picker = InitPicker(new FolderPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary });
-        picker.FileTypeFilter.Add("*");
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) AddPaths(folder.Path);
+        if (await PickFolderAsync() is { } folder) AddPaths(folder);
     }
 
     private async void ChooseOutput_Click(object sender, RoutedEventArgs e)
     {
-        var picker = InitPicker(new FolderPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary });
-        picker.FileTypeFilter.Add("*");
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) OutputBox.Text = folder.Path;
+        if (await PickFolderAsync() is { } folder) OutputBox.Text = folder;
     }
 
     private void RemoveSelected_Click(object sender, RoutedEventArgs e)
@@ -255,16 +278,24 @@ public sealed partial class MainWindow : Window
         {
             if (!File.Exists(_settings.CustomModelPath))
             {
-                var picker = InitPicker(new FileOpenPicker());
-                picker.FileTypeFilter.Add(".pth");
-                picker.FileTypeFilter.Add(".safetensors");
-                StorageFile? file = await picker.PickSingleFileAsync();
-                if (file is null)
+                string? path = null;
+                try
+                {
+                    var picker = new FileOpenPicker(AppWindow.Id);
+                    picker.FileTypeFilter.Add(".pth");
+                    picker.FileTypeFilter.Add(".safetensors");
+                    path = (await picker.PickSingleFileAsync())?.Path;
+                }
+                catch (Exception ex)
+                {
+                    PickerFailed(ex);
+                }
+                if (string.IsNullOrEmpty(path))
                 {
                     ModelBox.SelectedIndex = 0;
                     return;
                 }
-                _settings.CustomModelPath = file.Path;
+                _settings.CustomModelPath = path;
             }
             ModelDesc.Text = $"Arquivo: {_settings.CustomModelPath}";
             DenoiseSlider.Visibility = Visibility.Collapsed;

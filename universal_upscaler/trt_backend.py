@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
@@ -20,6 +21,7 @@ from typing import Callable
 import torch
 
 from . import paths
+from .errors import Cancelled
 
 log = logging.getLogger(__name__)
 
@@ -63,20 +65,68 @@ def _export_onnx(net: torch.nn.Module, sample: torch.Tensor, dest: Path) -> None
     torch.onnx.export(net, (sample,), str(dest), dynamo=False, opset_version=17, **kwargs)
 
 
+def _make_progress_monitor(trt, say: LogFn, cancel: threading.Event | None, t0: float):
+    """IProgressMonitor (TensorRT 10+): mostra o andamento e permite cancelar."""
+    base = getattr(trt, "IProgressMonitor", None)
+    if base is None:
+        return None
+
+    class Monitor(base):  # type: ignore[misc, valid-type]
+        def __init__(self) -> None:
+            base.__init__(self)
+            self.last = 0.0
+            self.top: dict[str, int] = {}
+
+        def phase_start(self, phase_name, parent_phase, num_steps):
+            if parent_phase is None:
+                self.top[phase_name] = max(1, num_steps)
+                say(f"  TensorRT: {phase_name} ({time.perf_counter() - t0:.0f}s)")
+
+        def step_complete(self, phase_name, step):
+            now = time.perf_counter()
+            if phase_name in self.top and now - self.last > 10:
+                self.last = now
+                pct = 100 * (step + 1) // self.top[phase_name]
+                say(f"  TensorRT: {phase_name} {pct}% ({now - t0:.0f}s)")
+            return not (cancel is not None and cancel.is_set())
+
+        def phase_finish(self, phase_name):
+            pass
+
+    return Monitor()
+
+
 def build_engine(
     net: torch.nn.Module,
     shape: tuple[int, int, int, int],
     dtype: torch.dtype,
     dest: Path,
     log_fn: LogFn | None = None,
+    cancel: threading.Event | None = None,
 ) -> None:
     trt = _trt()
     say = log_fn or log.info
     say(
         f"Construindo engine TensorRT para entrada {shape[2]}x{shape[3]} (lote {shape[0]}). "
-        "Isso acontece só uma vez por modelo/resolução e pode levar alguns minutos..."
+        "Acontece só uma vez por modelo/resolução; modelos de alta qualidade podem levar 5-15 min. "
+        "O programa NÃO travou — o andamento aparece abaixo."
     )
     t0 = time.perf_counter()
+    stop_beat = threading.Event()
+
+    def heartbeat() -> None:
+        while not stop_beat.wait(30):
+            say(f"  ...ainda construindo a engine TensorRT ({time.perf_counter() - t0:.0f}s)")
+
+    beat = threading.Thread(target=heartbeat, name="uu-trt-heartbeat", daemon=True)
+    beat.start()
+    try:
+        _build_engine(trt, net, shape, dtype, dest, say, cancel, t0)
+    finally:
+        stop_beat.set()
+
+
+def _build_engine(trt, net, shape, dtype, dest: Path, say: LogFn, cancel, t0: float) -> None:
     logger = trt.Logger(trt.Logger.WARNING)
     with tempfile.TemporaryDirectory(prefix="uu_onnx_") as tmp:
         onnx_path = Path(tmp) / "model.onnx"
@@ -115,8 +165,15 @@ def build_engine(
         profile = builder.create_optimization_profile()
         profile.set_shape("input", shape, shape, shape)
         config.add_optimization_profile(profile)
+        monitor = _make_progress_monitor(trt, say, cancel, t0)
+        if monitor is not None:
+            config.progress_monitor = monitor
 
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
         serialized = builder.build_serialized_network(network, config)
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
         if serialized is None:
             raise RuntimeError("Falha ao construir a engine TensorRT.")
         dest.write_bytes(bytes(serialized))
@@ -150,11 +207,12 @@ class TrtRunner:
         shape: tuple[int, int, int, int],
         cache_key: str,
         log_fn: LogFn | None = None,
+        cancel: threading.Event | None = None,
     ) -> None:
         trt = _trt()
         path = engine_path(cache_key, shape)
         if not path.is_file():
-            build_engine(net, shape, dtype, path, log_fn)
+            build_engine(net, shape, dtype, path, log_fn, cancel)
         self._logger = trt.Logger(trt.Logger.WARNING)
         self._runtime = trt.Runtime(self._logger)
         self._engine = self._runtime.deserialize_cuda_engine(path.read_bytes())

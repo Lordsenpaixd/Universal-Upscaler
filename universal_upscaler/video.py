@@ -31,14 +31,13 @@ import torch
 from . import color, hardware, paths
 from .color import NV12, P010, RGB24, RGB48, PipeFormat
 from .engine import Upscaler, resize
+from .errors import Cancelled  # noqa: F401  (reexportado como video.Cancelled)
 
 log = logging.getLogger(__name__)
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m4v", ".mov", ".avi", ".webm", ".ts", ".m2ts", ".wmv", ".flv", ".mpg", ".mpeg", ".vob"}
 
 
-class Cancelled(Exception):
-    pass
 
 
 # ---------------------------------------------------------------------- encoders

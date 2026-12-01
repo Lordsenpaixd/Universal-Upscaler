@@ -103,7 +103,8 @@ def test_auto_plan_uses_profiles():
     assert up.initial_plan(1080, 1920).full
     up = Upscaler(make_model(Pointwise(4), 4, arch="ESRGAN"), cpu_opts())
     plan = up.initial_plan(1080, 1920)
-    assert not plan.full and plan.tile_h == 512
+    # blocos que dividem 1080x1920 por igual (3x4 de 360x480), sem sobra
+    assert not plan.full and (plan.tile_h, plan.tile_w) == (360, 480)
 
 
 def test_oom_shrinks_plan_and_remembers(monkeypatch):

@@ -24,6 +24,7 @@ import torch
 import torch.nn.functional as F
 
 from . import trt_backend
+from .errors import Cancelled
 from .models import LoadedModel
 
 log = logging.getLogger(__name__)
@@ -120,6 +121,8 @@ class Upscaler:
 
         self.backend = self._resolve_backend(is_cuda)
         self._trt: dict[tuple[int, ...], trt_backend.TrtRunner] = {}
+        #: Evento de cancelamento (definido pela sessão) — interrompe a construção de engines.
+        self.cancel = None
         self._plans: dict[tuple[int, int], Plan] = {}
 
     # ------------------------------------------------------------------ backend
@@ -140,9 +143,9 @@ class Upscaler:
             if runner is None:
                 try:
                     key = f"{self.model.arch}-{self.model.fingerprint}"
-                    runner = trt_backend.TrtRunner(self.net, self.dtype, shape, key, self.say)
+                    runner = trt_backend.TrtRunner(self.net, self.dtype, shape, key, self.say, self.cancel)
                     self._trt[shape] = runner
-                except torch.cuda.OutOfMemoryError:
+                except (torch.cuda.OutOfMemoryError, Cancelled):
                     raise
                 except Exception as exc:  # noqa: BLE001
                     self.say(f"TensorRT falhou ({exc}); alternando para PyTorch (CUDA).")
@@ -173,8 +176,18 @@ class Upscaler:
         return self._tile_plan(h, w, size, batch)
 
     def _tile_plan(self, h: int, w: int, size: int, batch: int) -> Plan:
+        """Blocos de no máximo `size`, dimensionados para dividir a imagem por igual.
+
+        Ex.: 1080x1920 com size 512 -> grade 3x4 de 360x480 (sem sobra), em vez de
+        512x512 cobrindo 1536x2048 (52% de processamento desperdiçado).
+        """
         size = max(MIN_TILE, _ceil_to(size, self.align))
-        return Plan(min(size, _ceil_to(h, self.align)), min(size, _ceil_to(w, self.align)), max(1, batch))
+
+        def fit(dim: int) -> int:
+            n = math.ceil(dim / size)
+            return max(min(MIN_TILE, _ceil_to(dim, self.align)), _ceil_to(math.ceil(dim / n), self.align))
+
+        return Plan(fit(h), fit(w), max(1, batch))
 
     def _shrink(self, plan: Plan, h: int, w: int) -> Plan:
         if plan.full:

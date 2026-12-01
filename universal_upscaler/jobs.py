@@ -133,6 +133,7 @@ class Session:
         """Processa a fila. Vídeos um a um; imagens em lote paralelo. Retorna nº de falhas."""
         cb = cb or Callbacks()
         cancel = cancel or threading.Event()
+        self.upscaler.cancel = cancel
         failures = 0
         pending: list[tuple[Path, Path]] = []
         for src in files:

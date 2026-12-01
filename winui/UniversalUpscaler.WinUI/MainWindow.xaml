@@ -9,6 +9,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Barra de título personalizada (o conteúdo se estende sob ela, com Mica) -->
@@ -25,7 +26,7 @@
         </Grid>
 
         <ScrollViewer Grid.Row="1">
-            <StackPanel Padding="24,4,24,24" Spacing="16">
+            <StackPanel Padding="24,4,24,16" Spacing="16">
 
                 <InfoBar x:Name="StatusBar" IsOpen="True" IsClosable="False" Severity="Informational"
                          Title="Verificando sistema..." Message="Windows 11 26H2, RTX 4060, FFmpeg e TensorRT">
@@ -39,7 +40,7 @@
                     <StackPanel Spacing="12">
                         <TextBlock Text="Arquivos" Style="{StaticResource CardTitleStyle}" Margin="0" />
                         <Grid>
-                            <ListView x:Name="FileList" Height="190" SelectionMode="Extended" AllowDrop="True"
+                            <ListView x:Name="FileList" Height="150" SelectionMode="Extended" AllowDrop="True"
                                       DragOver="FileList_DragOver" Drop="FileList_Drop"
                                       BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="6" />
                             <StackPanel x:Name="DropHint" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6" IsHitTestVisible="False">
@@ -168,37 +169,38 @@
                     </Border>
                 </Grid>
 
-                <!-- Execução -->
-                <Border Style="{StaticResource CardStyle}">
-                    <StackPanel Spacing="10">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock x:Name="CurrentFileText" Text="Pronto para começar" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="ProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                            <Button x:Name="StartButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" MinWidth="140" Height="36"
-                                    IsEnabled="False" Click="Start_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE768;" FontSize="14" /><TextBlock Text="Iniciar" /></StackPanel>
-                            </Button>
-                            <Button x:Name="CancelButton" Grid.Column="2" MinWidth="120" Height="36" IsEnabled="False" Click="Cancel_Click">
-                                <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE71A;" FontSize="14" /><TextBlock Text="Cancelar" /></StackPanel>
-                            </Button>
-                        </Grid>
-                        <ProgressBar x:Name="FileProgress" Maximum="1" Value="0" />
-                        <ProgressBar x:Name="QueueProgress" Maximum="1" Value="0" Opacity="0.6" />
-                    </StackPanel>
-                </Border>
-
                 <Expander Header="Log" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsExpanded="True">
                     <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="220"
                              FontFamily="Cascadia Mono, Consolas" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                 </Expander>
             </StackPanel>
         </ScrollViewer>
+
+        <!-- Barra de ação fixa no rodapé: Iniciar/Cancelar e progresso sempre visíveis -->
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Margin="24,0,24,16"
+                Background="{ThemeResource LayerFillColorDefaultBrush}">
+            <StackPanel Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="CurrentFileText" Text="Pronto para começar" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="ProgressText" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                    <Button x:Name="StartButton" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" MinWidth="140" Height="36"
+                            IsEnabled="False" Click="Start_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE768;" FontSize="14" /><TextBlock Text="Iniciar" /></StackPanel>
+                    </Button>
+                    <Button x:Name="CancelButton" Grid.Column="2" MinWidth="120" Height="36" IsEnabled="False" Click="Cancel_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="8"><FontIcon Glyph="&#xE71A;" FontSize="14" /><TextBlock Text="Cancelar" /></StackPanel>
+                    </Button>
+                </Grid>
+                <ProgressBar x:Name="FileProgress" Maximum="1" Value="0" />
+                <ProgressBar x:Name="QueueProgress" Maximum="1" Value="0" Opacity="0.6" />
+            </StackPanel>
+        </Border>
     </Grid>
 </Window>

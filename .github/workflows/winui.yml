@@ -24,8 +24,25 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Ambiente
+        shell: pwsh
+        run: |
+          dotnet --info | Select-Object -First 25
+          "::notice::$(dotnet --version) em $([Environment]::OSVersion.VersionString)"
+
       - name: Publicar
-        run: dotnet publish winui/UniversalUpscaler.WinUI/UniversalUpscaler.WinUI.csproj -c Release -r win-x64 -o out/app
+        shell: pwsh
+        run: |
+          dotnet publish winui/UniversalUpscaler.WinUI/UniversalUpscaler.WinUI.csproj -c Release -r win-x64 -o out/app -clp:NoSummary 2>&1 | Tee-Object -FilePath build.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            # Cada erro vira uma anotação (visível na API de check runs)
+            Get-Content build.log | Where-Object { $_ -match '(?i)\berror\b' } | Select-Object -Unique -First 40 | ForEach-Object {
+              $msg = $_ -replace '%', '%25' -replace "`r", '' -replace "`n", ' '
+              "::error::$msg"
+            }
+            exit $code
+          }
 
       - name: Conferir executável
         shell: pwsh
